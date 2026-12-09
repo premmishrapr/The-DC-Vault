@@ -1,14 +1,21 @@
 /**
- * High-contrast Dark-Anime Intelligence War-Room SVG scene plate generator & cache.
- * Produces dramatic cel-shaded anime character art, moody lighting, and environment plates.
+ * Hybrid Dark-Anime plate resolver & SVG fallback generator for The Redacted Files.
+ * 1) Checks repo/assets/scenes/ for custom dark-anime images (.png, .jpg, .jpeg, .webp)
+ * 2) Falls back to cached procedural SVG plates in cache/plates/ if no custom image exists.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const PLATE_WIDTH = 1200;
 export const PLATE_HEIGHT = 2100;
-const CACHE_VERSION = 'v3-high-impact-anime';
+
+const CACHE_VERSION = 'v4-hybrid-anime';
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const CUSTOM_SCENES_DIR = path.resolve(__dirname, 'scenes');
+const IMAGE_EXT_PRIORITY = ['.png', '.webp', '.jpg', '.jpeg'];
 
 function commonDefs() {
   return `
@@ -65,69 +72,44 @@ function detailedAnimeHero({
 }) {
   return `
   <g transform="translate(${cx}, ${cy}) scale(${scale})">
-    <!-- Dramatic aura & energy streaks behind anime character -->
     <circle cx="0" cy="-50" r="320" fill="${eyeColor}" opacity="0.16"/>
     <circle cx="0" cy="-70" r="210" fill="${rimColor}" opacity="0.10"/>
-
-    <!-- Dynamic anime speed/ink lines -->
     <g stroke="${rimColor}" stroke-opacity="0.24" stroke-width="2.5">
       <line x1="-260" y1="-260" x2="-95" y2="-65"/>
       <line x1="260" y1="-260" x2="95" y2="-65"/>
       <line x1="-290" y1="70" x2="-120" y2="30"/>
       <line x1="290" y1="70" x2="120" y2="30"/>
     </g>
-
-    <!-- Layered spiky anime back hair -->
     <path d="M-125 -130 L-185 -195 L-112 -222 L-92 -305 L-22 -265 L28 -320 L78 -252 L162 -232 L128 -142 L156 -45 L95 10 L-95 10 L-156 -45 Z"
           fill="url(#hairGrad)" stroke="#030508" stroke-width="7" stroke-linejoin="round"/>
-    <!-- Hair shine bands -->
     <path d="M-95 -215 L-45 -185 M25 -235 L75 -195 M-110 -150 L-65 -125"
           stroke="${accentSecondary}" stroke-width="3" stroke-opacity="0.45" stroke-linecap="round"/>
-
-    <!-- Tactical coat & high collar -->
     <path d="M-275 340 L-215 80 L-82 18 L82 18 L215 80 L275 340 Z"
           fill="url(#trenchCoat)" stroke="#030508" stroke-width="8" stroke-linejoin="round"/>
-    <!-- Popped anime collar -->
     <path d="M-104 16 L-138 -68 L-60 -24 L0 82 L60 -24 L138 -68 L104 16 L0 128 Z"
           fill="#0f1724" stroke="#030508" stroke-width="7" stroke-linejoin="round"/>
-    <!-- Tie / tactical harness accent -->
     <polygon points="0,12 -18,48 0,185 18,48" fill="${eyeColor}" stroke="#030508" stroke-width="4"/>
-    <!-- Crisp rim lighting on coat & shoulders -->
     <path d="M-215 80 L-82 18 M215 80 L82 18 M-132 -62 L-62 -24 M132 -62 L62 -24"
           fill="none" stroke="${rimColor}" stroke-width="4.5" stroke-opacity="0.82"/>
-
-    <!-- Neck & cel shadow -->
     <polygon points="-38,-58 38,-58 48,18 -48,18" fill="url(#animeSkin)" stroke="#030508" stroke-width="6"/>
     <polygon points="-40,-56 40,-56 36,-20 -36,-20" fill="#04070c" opacity="0.42"/>
-
-    <!-- Sharp dark-anime jawline -->
     <path d="M-88 -164 L88 -164 L78 -84 L32 -36 L0 -22 L-32 -36 L-78 -84 Z"
           fill="url(#animeSkin)" stroke="#030508" stroke-width="7" stroke-linejoin="round"/>
-    <!-- Dramatic half-face shadow -->
     <path d="M18 -164 L88 -164 L78 -84 L32 -36 L8 -28 Z" fill="#060911" opacity="0.32"/>
-
-    <!-- Fierce eyebrows -->
     <path d="M-70 -128 L-14 -108 M70 -128 L14 -108"
           stroke="#05070b" stroke-width="8" stroke-linecap="round"/>
-
-    <!-- Piercing anime eyes with glow -->
     <g>
       <polygon points="-66,-104 -18,-112 -22,-90 -60,-92" fill="#f8fafc" stroke="#05070b" stroke-width="3"/>
       <circle cx="-42" cy="-101" r="10.5" fill="${eyeColor}"/>
       <circle cx="-42" cy="-101" r="4.2" fill="#05070b"/>
       <circle cx="-46" cy="-105" r="3" fill="#ffffff"/>
-
       <polygon points="66,-104 18,-112 22,-90 60,-92" fill="#f8fafc" stroke="#05070b" stroke-width="3"/>
       <circle cx="42" cy="-101" r="10.5" fill="${eyeColor}"/>
       <circle cx="42" cy="-101" r="4.2" fill="#05070b"/>
       <circle cx="38" cy="-105" r="3" fill="#ffffff"/>
     </g>
-
-    <!-- Nose & intense expression -->
     <path d="M2 -102 L-5 -72 L7 -68" fill="none" stroke="#4a2218" stroke-width="4" stroke-linecap="round"/>
     <path d="M-20 -48 Q0 -54 20 -48" fill="none" stroke="#4a2218" stroke-width="4.2" stroke-linecap="round"/>
-
-    <!-- Sweeping dark-anime bangs -->
     <path d="M-96 -164 L96 -164 L86 -104 L58 -142 L34 -94 L6 -140 L-22 -88 L-48 -140 L-78 -98 Z"
           fill="url(#hairGrad)" stroke="#030508" stroke-width="6" stroke-linejoin="round"/>
     <path d="M-70 -152 L-24 -124 M18 -154 L62 -120" stroke="${rimColor}" stroke-width="3" stroke-opacity="0.65"/>
@@ -140,7 +122,6 @@ function buildDossierDeskSvg() {
     <rect width="1200" height="2100" fill="url(#bunkerWall)"/>
     <circle cx="600" cy="860" r="640" fill="url(#amberSpotlight)"/>
     <circle cx="600" cy="960" r="520" fill="url(#crimsonCore)"/>
-    <!-- War-room evidence board & red thread -->
     <rect x="90" y="220" width="1020" height="760" fill="#0c1420" stroke="#030508" stroke-width="7"/>
     <rect x="135" y="265" width="230" height="280" fill="#182330" stroke="#05070b" stroke-width="5" transform="rotate(-3 250 405)"/>
     <rect x="460" y="280" width="260" height="300" fill="#232b27" stroke="#05070b" stroke-width="5" transform="rotate(2 590 430)"/>
@@ -214,13 +195,35 @@ const PLATE_BUILDERS = {
   evidence_table: buildEvidenceTableSvg,
 };
 
+function findCustomSceneAsset(plateName) {
+  if (!fs.existsSync(CUSTOM_SCENES_DIR)) return null;
+  for (const ext of IMAGE_EXT_PRIORITY) {
+    const candidate = path.join(CUSTOM_SCENES_DIR, `${plateName}${ext}`);
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve each plate to a custom dark-anime image in assets/scenes/ when available,
+ * or generate/cache a fallback SVG plate in cacheDir. Returns { name: filePath }.
+ */
 export function ensurePlatesCached(cacheDir) {
   fs.mkdirSync(cacheDir, { recursive: true });
   const versionFile = path.join(cacheDir, '.plate_version');
-  const staleVersion = !fs.existsSync(versionFile) || fs.readFileSync(versionFile, 'utf-8').trim() !== CACHE_VERSION;
+  const staleVersion =
+    !fs.existsSync(versionFile) || fs.readFileSync(versionFile, 'utf-8').trim() !== CACHE_VERSION;
 
   const platePaths = {};
   for (const [name, builder] of Object.entries(PLATE_BUILDERS)) {
+    const customAsset = findCustomSceneAsset(name);
+    if (customAsset) {
+      platePaths[name] = customAsset;
+      continue;
+    }
+
     const outPath = path.join(cacheDir, `${name}.svg`);
     if (staleVersion || !fs.existsSync(outPath)) {
       fs.writeFileSync(outPath, builder(), 'utf-8');
