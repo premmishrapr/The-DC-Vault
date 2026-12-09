@@ -18,11 +18,12 @@ from typing import Any
 
 import edge_tts
 
-DEFAULT_VOICE = "en-US-ChristopherNeural"
-DEFAULT_RATE = "+11%"
+DEFAULT_VOICE = "en-US-AndrewNeural"
+DEFAULT_RATE = "+6%"
+DEFAULT_PITCH = "-4Hz"
 SAMPLE_RATE = 48000
-LEAD_IN_SECONDS = 0.22
-TAIL_OUT_SECONDS = 0.65
+LEAD_IN_SECONDS = 0.18
+TAIL_OUT_SECONDS = 0.55
 MAX_TTS_RETRIES = 4
 
 
@@ -63,14 +64,14 @@ def trim_pcm_tail(
     pcm: bytes,
     sample_rate: int,
     last_word_end: float | None,
-    tail_pad: float = 0.05,
+    tail_pad: float = 0.03,
 ) -> bytes:
     total_samples = len(pcm) // 2
     if last_word_end is not None and last_word_end > 0:
         keep_samples = int((last_word_end + tail_pad) * sample_rate)
         keep_samples = max(int(0.25 * sample_rate), min(total_samples, keep_samples))
         return pcm[: keep_samples * 2]
-    keep_samples = max(int(0.25 * sample_rate), total_samples - int(0.05 * sample_rate))
+    keep_samples = max(int(0.25 * sample_rate), total_samples - int(0.04 * sample_rate))
     return pcm[: keep_samples * 2]
 
 
@@ -113,6 +114,7 @@ async def synthesize_line_edge_tts(
     mp3_path: Path,
     voice: str,
     rate: str,
+    pitch: str = DEFAULT_PITCH,
 ) -> list[dict[str, Any]]:
     use_boundary = _supports_boundary_param()
     last_err: Exception | None = None
@@ -122,6 +124,8 @@ async def synthesize_line_edge_tts(
         audio_chunks: list[bytes] = []
         try:
             kwargs: dict[str, Any] = {"voice": voice, "rate": rate}
+            if pitch:
+                kwargs["pitch"] = pitch
             if use_boundary:
                 kwargs["boundary"] = "WordBoundary"
             communicate = edge_tts.Communicate(text, **kwargs)
@@ -175,26 +179,23 @@ def synthesize_line_synthetic(text: str, wav_path: Path) -> list[dict[str, Any]]
 
 
 def compute_pause_after(line_obj: dict[str, Any] | str, spoken: str) -> float:
-    # Keep gaps brisk so delivery stays energetic rather than flat or sluggish
     if isinstance(line_obj, dict) and line_obj.get("pause_after") is not None:
-        return max(0.04, min(0.32, float(line_obj["pause_after"])))
+        return max(0.02, min(0.14, float(line_obj["pause_after"])))
     if spoken.endswith(("?", "!")):
-        return 0.14
+        return 0.08
     if spoken.endswith("."):
-        return 0.10
-    return 0.07
+        return 0.05
+    return 0.03
 
 
 def mix_audio_with_tension_bed(narration_wav: Path, mix_m4a: Path, total_dur: float) -> None:
-    """Mix punchy voiceover with a clearly audible dark thriller bed & heartbeat pulse."""
+    """Mix voiceover with a clearly audible dark thriller bed & heartbeat pulse."""
     fade_out_start = max(0.2, total_dur - 0.8)
     filter_complex = (
         "[0:a]highpass=f=80,acompressor=threshold=-16dB:ratio=3.5:attack=6:release=90,"
         "loudnorm=I=-14:TP=-1.5:LRA=6,asplit=2[v_sc][v_mix];"
-        # Audible dark atmosphere (filtered pink/brown texture + subtle suspense pad)
         f"anoisesrc=color=pink:sample_rate={SAMPLE_RATE}:amplitude=0.50:duration={total_dur:.4f}:seed=42,"
         "bandpass=f=320:width_type=h:w=360,tremolo=f=0.45:d=0.40,volume=0.14[amb];"
-        # Rhythmic suspense pulse / sub-bass throb (audible on speakers & headphones)
         f"aevalsrc=0.50*sin(2*PI*62*t)*(0.5+0.5*sin(2*PI*1.35*t))+0.25*sin(2*PI*124*t)*(0.5+0.5*sin(2*PI*2.7*t)):"
         f"sample_rate={SAMPLE_RATE}:duration={total_dur:.4f},lowpass=f=240,volume=0.16[pulse];"
         "[amb][pulse]amix=inputs=2:duration=first:normalize=0,"
@@ -222,6 +223,7 @@ async def build_voice_and_timings(
     mix_out_path: Path,
     voice: str = DEFAULT_VOICE,
     rate: str = DEFAULT_RATE,
+    pitch: str = DEFAULT_PITCH,
     target_min_sec: float = 46.0,
     target_max_sec: float = 54.0,
     synthetic: bool = False,
@@ -260,7 +262,7 @@ async def build_voice_and_timings(
         if synthetic:
             word_events = synthesize_line_synthetic(spoken_text, wav_path)
         else:
-            word_events = await synthesize_line_edge_tts(spoken_text, mp3_path, voice, rate)
+            word_events = await synthesize_line_edge_tts(spoken_text, mp3_path, voice, rate, pitch)
             run_ffmpeg(
                 [
                     "ffmpeg", "-y", "-i", str(mp3_path),
@@ -297,9 +299,9 @@ async def build_voice_and_timings(
     base_total = LEAD_IN_SECONDS + total_speech_sec + sum(base_pauses) + TAIL_OUT_SECONDS
     pauses = list(base_pauses)
     if base_total < target_min_sec and pauses:
-        deficit = min(2.2, target_min_sec - base_total + 0.25)
+        deficit = min(1.5, target_min_sec - base_total + 0.15)
         extra_per_gap = deficit / len(pauses)
-        pauses = [min(0.28, p + extra_per_gap) for p in pauses]
+        pauses = [min(0.16, p + extra_per_gap) for p in pauses]
 
     lead_samples = int(LEAD_IN_SECONDS * SAMPLE_RATE)
     pcm_chunks: list[bytes] = [b"\x00" * (lead_samples * 2)]
@@ -367,6 +369,7 @@ async def build_voice_and_timings(
     payload = {
         "voice": voice,
         "rate": rate,
+        "pitch": pitch,
         "sample_rate": SAMPLE_RATE,
         "total_duration": total_duration,
         "line_count": len(compiled_lines),
@@ -386,6 +389,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mix-out", type=Path, default=Path("audio/mix.m4a"))
     parser.add_argument("--voice", default=os.getenv("TTS_VOICE", DEFAULT_VOICE))
     parser.add_argument("--rate", default=os.getenv("TTS_RATE", DEFAULT_RATE))
+    parser.add_argument("--pitch", default=os.getenv("TTS_PITCH", DEFAULT_PITCH))
     parser.add_argument("--synthetic", action="store_true", help="Offline FFmpeg cadence tone for smoke tests")
     return parser.parse_args()
 
@@ -399,6 +403,7 @@ def main() -> int:
             mix_out_path=args.mix_out,
             voice=args.voice,
             rate=args.rate,
+            pitch=args.pitch,
             synthetic=args.synthetic,
         )
     )
