@@ -352,39 +352,113 @@ CASE DOSSIER:
 
 Write a tense, literary, factually grounded 46–54 second documentary Short in strict JSON format.
 
+STRICT FACTUAL & GEOGRAPHY RULES:
+- Every sea, harbor, city, country, date, vessel, and historical outcome MUST strictly match the Case Dossier above. Never substitute a different sea, region, or event (for example, never confuse Karachi Harbor / Arabian Sea with the Black Sea).
+- If a detail is not in the Case Dossier and not a verified historical fact of this exact case, keep it general rather than inventing specific locations or numbers.
+
 STRICT REQUIREMENTS:
 1. "lines": array of 14 to 16 crisp narration strings.
-   - Total word count across all lines MUST be ~110–125 words (calibrated for 46–54s runtime with atmospheric pauses).
-   - Line 1 must open mid-suspense based on the Video Hook / Angle.
-   - Deliver verified dates, geopolitical/historical stakes, and the Key Twist & Verified Outcome with razor-sharp pacing.
-   - The final line MUST end on a sharp cliffhanger that loops seamlessly right back into Line 1 (so rewatching feels continuous!).
-   - Clean spoken English only (no markdown asterisks, brackets, or visual symbols in spoken lines).
+  - Total word count across all lines MUST be ~110–125 words (calibrated for 46–54s runtime with atmospheric pauses).
+  - Line 1 must open mid-suspense based on the Video Hook / Angle.
+  - Deliver verified dates, geopolitical/historical stakes, and the Key Twist & Verified Outcome with razor-sharp pacing.
+  - The final line MUST end on a sharp cliffhanger that loops seamlessly right back into Line 1 (so rewatching feels continuous!).
+  - Clean spoken English only (no markdown asterisks, brackets, or visual symbols in spoken lines).
 2. "shots": array of shot objects aligned 1-to-1 (`lineIndex` 0 through len(lines)-1).
-   - Each "preset" MUST be one of:
+  - Each "preset" MUST be one of:
      "dossierOpen", "warRoomBrief", "mapStrike", "timelineShift", "evidenceSplit", "verdictStamp"
-   - Use at least 4 distinct presets. Start with "dossierOpen" or "warRoomBrief" and finish the final shot with "verdictStamp".
-   - Each shot object has:
-     - "lineIndex": integer
-     - "preset": preset name
-     - "stamp": short uppercase stamp ("CLASSIFIED", "REDACTED", "EYES ONLY", or "DECLASSIFIED")
-     - "tag": 3-4 word uppercase tactical label (e.g. "FILE // 1962-CUBA")
-     - "headline": 2-5 word visual title
-     - "subline": concise location/year subtitle
-     - "data": preset-specific metadata:
-       * dossierOpen: {{ "subject": "...", "date": "...", "location": "...", "status": "...", "snippet": "...", "redactedWord": "..." }}
-       * warRoomBrief: {{ "sector": "...", "frequency": "...", "alert": "..." }}
-       * mapStrike: {{ "originLabel": "...", "targetLabel": "...", "coords": "...", "bearing": "...", "originX": 190, "originY": 440, "targetX": 680, "targetY": 220 }}
-       * timelineShift: {{ "activeIndex": 0..3, "events": [ {{ "year": "...", "title": "...", "note": "..." }} ] }}
-       * evidenceSplit: {{ "leftTitle": "...", "leftPoints": ["...", "...", "..."], "rightTitle": "...", "rightPoints": ["...", "...", "..."], "mismatchLabel": "CONFLICT" }}
-       * verdictStamp: {{ "status": "...", "finding": "...", "question": "..." }}
+- Use at least 4 distinct presets. Start with "dossierOpen" or "warRoomBrief" and finish the final shot with "verdictStamp".
+- Each shot object has:
+  - "lineIndex": integer
+  - "preset": preset name
+  - "stamp": short uppercase stamp ("CLASSIFIED", "REDACTED", "EYES ONLY", or "DECLASSIFIED")
+  - "tag": 3-4 word uppercase tactical label (e.g. "FILE // 1971-HARBOR")
+  - "headline": 2-5 word visual title
+  - "subline": concise location/year subtitle matching the dossier
+  - "data": rich preset-specific metadata tailored to this exact case:
+    - dossierOpen: {{ "subject": "...", "date": "...", "location": "...", "status": "...", "snippet": "...", "redactedWord": "..." }}
+    - warRoomBrief: {{ "sector": "...", "frequency": "...", "alert": "..." }}
+    - mapStrike: {{ "originLabel": "...", "targetLabel": "...", "coords": "...", "bearing": "...", "originX": 190, "originY": 440, "targetX": 680, "targetY": 220 }}
+    - timelineShift: {{ "activeIndex": 0..3, "events": [ {{ "year": "...", "title": "...", "note": "..." }} ] }}
+    - evidenceSplit: {{ "leftTitle": "...", "leftPoints": ["...", "...", "..."], "rightTitle": "...", "rightPoints": ["...", "...", "..."], "mismatchLabel": "CONFLICT" }}
+    - verdictStamp: {{ "status": "...", "finding": "...", "question": "..." }}
 3. Packaging metadata:
-   - "case_id": "TRF-{case_num}"
-   - "seoTitle": punchy documentary title <= 95 characters ending with "#Shorts"
-   - "description": 2-3 compelling sentences + hashtags (#Shorts #TheRedactedFiles ...)
-   - "tags": array of 10-14 search tags (without #)
-   - "coverLineIndex": 0-based integer index of the single strongest hook line for the cover thumbnail
+- "case_id": "TRF-{case_num}"
+  - "seoTitle": punchy documentary title <= 95 characters ending with "#Shorts"
+  - "description": 2-3 compelling sentences + hashtags (#Shorts #TheRedactedFiles ...)
+  - "tags": array of 10-14 search tags (without #)
+  - "coverLineIndex": 0-based integer index of the single strongest hook line for the cover thumbnail
 
 Return ONLY valid JSON with keys: case_id, seoTitle, description, tags, coverLineIndex, lines, shots."""
+
+
+def _build_default_shot_data(
+    preset: str,
+    line_text: str,
+    row_info: dict[str, Any],
+    idx: int,
+) -> dict[str, Any]:
+    case_name = row_info["case_name"]
+    year = row_info.get("year") or "CLASSIFIED"
+    category = row_info.get("category_region") or "Dark History & Geopolitics"
+    twist = row_info.get("key_twist") or line_text
+
+    if preset == "warRoomBrief":
+        return {
+            "sector": category,
+            "frequency": f"CH-{10 + (idx % 9)}.4 MHz // ENCRYPTED",
+            "alert": "CONDITION RED" if idx % 2 == 0 else "ACTIVE INTERCEPT",
+        }
+    if preset == "mapStrike":
+        return {
+            "originLabel": "LAUNCH SECTOR",
+            "targetLabel": case_name[:18].upper(),
+            "coords": f"{category[:24].upper()} // {year}",
+            "bearing": f"VEC {110 + ((idx * 37) % 220)}° // {year}",
+            "originX": 185,
+            "originY": 450,
+            "targetX": 640,
+            "targetY": 230,
+        }
+    if preset == "timelineShift":
+        return {
+            "activeIndex": min(3, idx % 4),
+            "events": [
+                {"year": str(year), "title": case_name[:28].upper(), "note": (row_info.get("core_mystery") or line_text)[:42]},
+                {"year": "PHASE II", "title": "TACTICAL ESCALATION", "note": line_text[:42]},
+                {"year": "OUTCOME", "title": "VERIFIED IMPACT", "note": twist[:42]},
+                {"year": "ARCHIVE", "title": "FILE RECORDED", "note": category[:42]},
+            ],
+        }
+    if preset == "evidenceSplit":
+        return {
+            "leftTitle": "INITIAL BRIEF",
+            "leftPoints": [
+                (row_info.get("core_mystery") or line_text)[:60],
+                f"Sector: {category[:48]}",
+                f"Era: {str(year)[:48]}",
+            ],
+            "rightTitle": "VERIFIED RECORD",
+            "rightPoints": [
+                twist[:60],
+                line_text[:60],
+                "Declassified dossier log",
+            ],
+            "mismatchLabel": "CONFLICT",
+        }
+    if preset == "verdictStamp":
+        return {
+            "status": f"ARCHIVE STATUS // {year}",
+            "finding": twist[:120],
+            "question": f"HOW DID {case_name[:28].upper()} CHANGE THE BOARD?",
+        }
+    return {
+        "subject": case_name[:32],
+        "date": str(year)[:24],
+        "location": category[:32],
+        "status": "CLASSIFIED DOSSIER",
+        "snippet": line_text[:120],
+        "redactedWord": case_name[:24].upper(),
+    }
 
 
 def validate_and_normalize_script(
@@ -421,7 +495,7 @@ def validate_and_normalize_script(
         raise ValueError("shots must match line count (14-16 shots)")
 
     normalized_shots: list[dict[str, Any]] = []
-    for idx in range(len(normalized_lines)):
+    for idx, line_obj in enumerate(normalized_lines):
         shot = raw_shots[idx] if idx < len(raw_shots) and isinstance(raw_shots[idx], dict) else {}
         preset = str(shot.get("preset", "")).strip()
         if preset not in VALID_PRESETS:
@@ -430,6 +504,12 @@ def validate_and_normalize_script(
                 if idx == len(normalized_lines) - 1
                 else VALID_PRESETS[idx % (len(VALID_PRESETS) - 1)]
             )
+        raw_data = shot.get("data") if isinstance(shot.get("data"), dict) else {}
+        merged_data = _build_default_shot_data(preset, line_obj["text"], row_info, idx)
+        for k, v in raw_data.items():
+            if v is not None and v != "":
+                merged_data[k] = v
+
         normalized_shots.append({
             "lineIndex": idx,
             "preset": preset,
@@ -439,7 +519,7 @@ def validate_and_normalize_script(
             "tag": str(shot.get("tag") or f"EXHIBIT // {idx + 1:02d}").upper(),
             "headline": str(shot.get("headline") or case_name[:42]).strip(),
             "subline": str(shot.get("subline") or category).strip(),
-            "data": shot.get("data") if isinstance(shot.get("data"), dict) else {},
+            "data": merged_data,
         })
 
     normalized_shots[-1]["preset"] = "verdictStamp"
@@ -521,7 +601,7 @@ def generate_script_with_gemini(
                     model=model_name,
                     contents=prompt,
                     config=genai_types.GenerateContentConfig(
-                        temperature=0.75,
+                        temperature=0.65,
                         response_mime_type="application/json",
                     ),
                 )
@@ -660,7 +740,7 @@ def upload_video_to_youtube(
     video_id = response.get("id")
     if not video_id:
         raise RuntimeError(f"YouTube upload returned no video id: {response}")
-    print(f"[youtube] Uploaded: https://www.youtube.com/shorts/{video_id} (privacy={privacy_status})")
+    print(f"[youtube] Uploaded: [https://www.youtube.com/shorts/](https://www.youtube.com/shorts/){video_id} (privacy={privacy_status})")
     return video_id
 
 
@@ -848,7 +928,7 @@ def main() -> int:
 
     assert yt is not None
     video_id = upload_video_to_youtube(yt, video_path, script_data, args.privacy_status)
-    video_url = f"https://www.youtube.com/shorts/{video_id}"
+    video_url = f"[https://www.youtube.com/shorts/](https://www.youtube.com/shorts/){video_id}"
     thumb_ok = upload_thumbnail_with_retries(yt, video_id, thumb_path, max_retries=4)
 
     if args.privacy_status != "private":
