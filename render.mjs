@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Fast 9:16 (1080x1920, 24 FPS) Dark-Anime War-Room compositor renderer.
+ * Fast 9:16 (1080x1920, 24 FPS) Hybrid Dark-Anime War-Room compositor renderer.
  * Uses a single persistent Chromium instance + parallel page chunk workers
- * drawing on HTML5 2D Canvas over cached SVG anime plates, piped to FFmpeg.
+ * drawing on HTML5 2D Canvas over custom scene assets or cached SVG plates, piped to FFmpeg.
  */
 
 import fs from 'node:fs';
@@ -22,7 +22,7 @@ const HEIGHT = 1920;
 const FPS = 24;
 
 function parseCliArgs(argv) {
-  const defaultWorkers = Math.min(4, Math.max(1, Number(process.env.WORKERS || 4)));
+  const defaultWorkers = Math.min(2, Math.max(1, Number(process.env.WORKERS || 2)));
   const opts = {
     script: path.resolve(__dirname, 'data/script.json'),
     lines: path.resolve(__dirname, 'data/lines.json'),
@@ -102,12 +102,22 @@ async function launchPersistentBrowser(executablePath) {
   }
 }
 
+function mimeTypeForPlate(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.png') return 'image/png';
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  return 'image/svg+xml';
+}
+
 function loadPlateDataUrls() {
   const platePaths = ensurePlatesCached(path.resolve(__dirname, 'cache/plates'));
   const result = {};
   for (const [name, filePath] of Object.entries(platePaths)) {
-    const svgBuf = fs.readFileSync(filePath);
-    result[name] = `data:image/svg+xml;base64,${svgBuf.toString('base64')}`;
+    const buf = fs.readFileSync(filePath);
+    const mime = mimeTypeForPlate(filePath);
+    result[name] = `data:${mime};base64,${buf.toString('base64')}`;
+    console.log(`[render] Loaded plate '${name}' <- ${path.relative(__dirname, filePath)} (${mime})`);
   }
   return result;
 }
@@ -235,7 +245,6 @@ async function main() {
   const startMs = Date.now();
 
   try {
-    // 1. Render cover thumbnail (+ optional preset preview frames)
     const coverPage = await browser.newPage();
     try {
       await coverPage.setViewport({ width: WIDTH, height: HEIGHT, deviceScaleFactor: 1 });
@@ -276,7 +285,6 @@ async function main() {
 
     if (opts.coverOnly) return;
 
-    // 2. Render full timeline across parallel worker tabs in single persistent browser
     const rawDur = Number(linesData.total_duration) || 50;
     const renderDur = opts.maxSeconds ? Math.min(rawDur, opts.maxSeconds) : rawDur;
     const totalFrames = Math.max(1, Math.ceil(renderDur * FPS));
