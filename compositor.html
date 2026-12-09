@@ -17,562 +17,679 @@
 <body>
 <canvas id="stage" width="1080" height="1920"></canvas>
 <script>
-const W = 1080;
-const H = 1920;
-const VALID_PRESETS = new Set([
-  'dossierOpen',
-  'warRoomBrief',
-  'mapStrike',
-  'timelineShift',
-  'evidenceSplit',
-  'verdictStamp',
-]);
+(function () {
+  const W = 1080;
+  const H = 1920;
+  const VALID_PRESETS = new Set([
+    'dossierOpen',
+    'warRoomBrief',
+    'mapStrike',
+    'timelineShift',
+    'evidenceSplit',
+    'verdictStamp',
+  ]);
 
-const PLATE_MAP = {
-  dossierOpen: 'dossier_desk',
-  warRoomBrief: 'war_room_brief',
-  mapStrike: 'recon_night',
-  timelineShift: 'archive_corridor',
-  evidenceSplit: 'evidence_table',
-  verdictStamp: 'war_room_brief',
-};
-
-const FONT_IMPACT = '"Impact", "Arial Black", "Liberation Sans", sans-serif';
-const FONT_SANS = '"Liberation Sans", "DejaVu Sans", Arial, sans-serif';
-const FONT_MONO = '"Liberation Mono", "DejaVu Sans Mono", Consolas, monospace';
-
-const canvas = document.getElementById('stage');
-const ctx = canvas.getContext('2d', { alpha: false });
-
-let STATE = { script: {}, lines: {} };
-let PLATES = {};
-let VIGNETTE_OVERLAY = null;
-let GRAIN_PATTERN = null;
-let SPARK_PARTICLES = [];
-
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  const PLATE_MAP = {
+    dossierOpen: 'dossier_desk',
+    warRoomBrief: 'war_room_brief',
+    mapStrike: 'recon_night',
+    timelineShift: 'archive_corridor',
+    evidenceSplit: 'evidence_table',
+    verdictStamp: 'war_room_brief',
   };
-}
 
-function clamp01(v) {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
-}
+  const FONT_IMPACT = '"Impact", "Arial Black", "Liberation Sans", sans-serif';
+  const FONT_SANS = '"Liberation Sans", "DejaVu Sans", Arial, sans-serif';
+  const FONT_MONO = '"Liberation Mono", "DejaVu Sans Mono", Consolas, monospace';
 
-function easeOutCubic(t) {
-  const x = clamp01(t);
-  return 1 - Math.pow(1 - x, 3);
-}
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d', { alpha: false });
 
-function easeOutBack(t) {
-  const x = clamp01(t);
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
-}
+  let STATE = { script: {}, lines: {} };
+  let PLATES = {};
+  let VIGNETTE_OVERLAY = null;
+  let GRAIN_PATTERN = null;
+  let SPARK_PARTICLES = [];
 
-function loadImage(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = src;
-  });
-}
-
-function buildStaticOverlays() {
-  const ov = document.createElement('canvas');
-  ov.width = W;
-  ov.height = H;
-  const octx = ov.getContext('2d');
-
-  // Cinematic vignette that keeps center anime art vivid and top/bottom readable
-  const vig = octx.createRadialGradient(W * 0.5, H * 0.42, 320, W * 0.5, H * 0.48, 1250);
-  vig.addColorStop(0, 'rgba(4, 6, 11, 0)');
-  vig.addColorStop(0.65, 'rgba(4, 6, 11, 0.25)');
-  vig.addColorStop(1, 'rgba(2, 4, 8, 0.82)');
-  octx.fillStyle = vig;
-  octx.fillRect(0, 0, W, H);
-
-  // Top & bottom dark gradients for crisp contrast without heavy boxes
-  const topGrad = octx.createLinearGradient(0, 0, 0, 380);
-  topGrad.addColorStop(0, 'rgba(3, 5, 10, 0.88)');
-  topGrad.addColorStop(1, 'rgba(3, 5, 10, 0)');
-  octx.fillStyle = topGrad;
-  octx.fillRect(0, 0, W, 380);
-
-  const botGrad = octx.createLinearGradient(0, 1220, 0, H);
-  botGrad.addColorStop(0, 'rgba(3, 5, 10, 0)');
-  botGrad.addColorStop(0.45, 'rgba(3, 5, 10, 0.82)');
-  botGrad.addColorStop(1, 'rgba(2, 4, 8, 0.95)');
-  octx.fillStyle = botGrad;
-  octx.fillRect(0, 1220, W, H - 1220);
-
-  VIGNETTE_OVERLAY = ov;
-
-  const gc = document.createElement('canvas');
-  gc.width = 200;
-  gc.height = 200;
-  const gctx = gc.getContext('2d');
-  const imgData = gctx.createImageData(200, 200);
-  const rand = mulberry32(7788);
-  for (let i = 0; i < imgData.data.length; i += 4) {
-    const v = (rand() * 255) | 0;
-    imgData.data[i] = v;
-    imgData.data[i + 1] = v;
-    imgData.data[i + 2] = v;
-    imgData.data[i + 3] = 7;
-  }
-  gctx.putImageData(imgData, 0, 0);
-  GRAIN_PATTERN = ctx.createPattern(gc, 'repeat');
-
-  const pRand = mulberry32(3091);
-  SPARK_PARTICLES = Array.from({ length: 34 }, () => ({
-    x: pRand() * W,
-    y: 220 + pRand() * 1250,
-    r: 1.8 + pRand() * 3.2,
-    vx: (pRand() - 0.5) * 24,
-    vy: -14 - pRand() * 26,
-    alpha: 0.25 + pRand() * 0.5,
-    gold: pRand() > 0.35,
-  }));
-}
-
-window.initCompositor = async function ({ plateDataUrls, script, lines }) {
-  STATE = { script: script || {}, lines: lines || {} };
-  buildStaticOverlays();
-  PLATES = {};
-  for (const [name, dataUrl] of Object.entries(plateDataUrls || {})) {
-    const img = await loadImage(dataUrl);
-    const off = document.createElement('canvas');
-    off.width = img.width || 1200;
-    off.height = img.height || 2100;
-    off.getContext('2d').drawImage(img, 0, 0);
-    PLATES[name] = off;
-  }
-};
-
-function wrapTextLines(context, text, maxWidth) {
-  const words = String(text || '').split(/\s+/).filter(Boolean);
-  const rows = [];
-  let line = '';
-  for (const w of words) {
-    const test = line ? `${line} ${w}` : w;
-    if (context.measureText(test).width > maxWidth && line) {
-      rows.push(line);
-      line = w;
-    } else {
-      line = test;
-    }
-  }
-  if (line) rows.push(line);
-  return rows;
-}
-
-function drawStampBadge(text, cx, cy, angleDeg, scale, isGold = false) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate((angleDeg * Math.PI) / 180);
-  ctx.scale(scale, scale);
-
-  const color = isGold ? '#facc15' : '#ef4444';
-  const bg = isGold ? 'rgba(120, 53, 15, 0.55)' : 'rgba(127, 29, 29, 0.58)';
-
-  ctx.font = `900 34px ${FONT_IMPACT}`;
-  const metrics = ctx.measureText(text);
-  const bw = Math.max(200, metrics.width + 38);
-  const bh = 58;
-
-  ctx.fillStyle = bg;
-  ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
-
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 4;
-  ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(-bw / 2 + 6, -bh / 2 + 6, bw - 12, bh - 12);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, 0, 2);
-  ctx.restore();
-}
-
-// Overlay anime character accent for dynamic camera motion & eye/rim intensity
-function drawAnimeActionOverlay(cx, cy, scale, p, t, mood = 'crimson') {
-  const glow = mood === 'gold' ? 'rgba(250, 204, 21, 0.22)' : mood === 'cyan' ? 'rgba(56, 189, 248, 0.22)' : 'rgba(239, 68, 68, 0.25)';
-  const lineColor = mood === 'gold' ? '#facc15' : mood === 'cyan' ? '#38bdf8' : '#ef4444';
-  const pulse = 0.85 + 0.15 * Math.sin(t * 5.5);
-
-  ctx.save();
-  ctx.translate(cx, cy + Math.sin(t * 2.6) * 6);
-  ctx.scale(scale, scale);
-
-  // Dramatic anime aura behind operative
-  const rad = ctx.createRadialGradient(0, -140, 20, 0, -140, 340 * pulse);
-  rad.addColorStop(0, glow);
-  rad.addColorStop(1, 'rgba(4, 6, 11, 0)');
-  ctx.fillStyle = rad;
-  ctx.beginPath();
-  ctx.arc(0, -140, 340 * pulse, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Sharp diagonal anime action slashes
-  ctx.strokeStyle = lineColor;
-  ctx.globalAlpha = 0.28 + 0.12 * Math.sin(t * 4 + p * 6);
-  ctx.lineWidth = 2.5;
-  for (let i = -2; i <= 2; i += 1) {
-    ctx.beginPath();
-    ctx.moveTo(i * 75 - 120, -340);
-    ctx.lineTo(i * 75 + 90, 220);
-    ctx.stroke();
-  }
-
-  // Glowing eye flare accents
-  ctx.globalAlpha = 0.78;
-  ctx.fillStyle = lineColor;
-  [-48, 48].forEach((ex) => {
-    ctx.beginPath();
-    ctx.arc(ex, -236, 5 * pulse, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  ctx.restore();
-}
-
-function getShots() {
-  const lines = STATE.lines.lines || [];
-  const total = Number(STATE.lines.total_duration) || 50;
-  const rawShots = STATE.script.shots || STATE.script.scenePlan || [];
-
-  if (!lines.length) {
-    return [{
-      index: 0,
-      start: 0,
-      end: total,
-      preset: 'dossierOpen',
-      stamp: 'CLASSIFIED',
-      tag: 'FILE // 001',
-      headline: STATE.script.topic || 'THE REDACTED FILES',
-      subline: STATE.script.category || 'DARK HISTORY',
-      data: {},
-    }];
-  }
-
-  return lines.map((line, i) => {
-    const s = rawShots.find((x) => Number(x.lineIndex) === i) || rawShots[i] || {};
-    const nextLine = lines[i + 1];
-    const preset = VALID_PRESETS.has(s.preset) ? s.preset : 'dossierOpen';
-    return {
-      index: i,
-      start: i === 0 ? 0 : line.start,
-      end: nextLine ? nextLine.start : total,
-      preset,
-      stamp: String(s.stamp || (preset === 'verdictStamp' ? 'DECLASSIFIED' : 'CLASSIFIED')).toUpperCase(),
-      tag: String(s.tag || `CASE // ${i + 1}`).toUpperCase(),
-      headline: String(s.headline || line.text).slice(0, 44).toUpperCase(),
-      subline: String(s.subline || STATE.script.category || 'DARK HISTORY & GEOPOLITICS'),
-      data: s.data || {},
-      line,
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-  });
-}
+  }
 
-function drawTopHookHeader(shot, t, totalDuration) {
-  // Slim top bar + high-impact hook title that leaves anime art open in the center
-  ctx.fillStyle = '#ef4444';
-  ctx.fillRect(54, 72, 6, 42);
+  function clamp01(v) {
+    return v < 0 ? 0 : v > 1 ? 1 : v;
+  }
 
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.font = `700 18px ${FONT_MONO}`;
-  ctx.fillStyle = '#facc15';
-  ctx.fillText(`THE REDACTED FILES // ${shot.tag.slice(0, 24)}`, 72, 93);
+  function easeOutCubic(t) {
+    const x = clamp01(t);
+    return 1 - Math.pow(1 - x, 3);
+  }
 
-  ctx.textAlign = 'right';
-  ctx.font = `700 17px ${FONT_MONO}`;
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillText(`${Math.max(0, Math.ceil(totalDuration - t))}S LEFT`, 1026, 93);
+  function easeOutBack(t) {
+    const x = clamp01(t);
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+  }
 
-  // Progress bar
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-  ctx.fillRect(54, 124, 972, 4);
-  ctx.fillStyle = '#ef4444';
-  ctx.fillRect(54, 124, 972 * clamp01(t / totalDuration), 4);
+  function loadImage(src) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
 
-  // Bold hook/scene headline
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.font = `900 46px ${FONT_IMPACT}`;
-  const hLines = wrapTextLines(ctx, shot.headline, 660).slice(0, 2);
-  hLines.forEach((hl, i) => {
-    const hy = 144 + i * 50;
-    ctx.fillStyle = '#020408';
-    ctx.fillText(hl, 57, hy + 3);
-    ctx.fillStyle = i === hLines.length - 1 ? '#facc15' : '#ffffff';
-    ctx.fillText(hl, 54, hy);
-  });
-}
+  function buildStaticOverlays() {
+    const ov = document.createElement('canvas');
+    ov.width = W;
+    ov.height = H;
+    const octx = ov.getContext('2d');
 
-function drawPresetVisualOverlay(shot, p, t) {
-  const d = shot.data || {};
-  const mood = shot.preset === 'warRoomBrief' ? 'cyan' : shot.preset === 'mapStrike' || shot.preset === 'verdictStamp' ? 'gold' : 'crimson';
-  drawAnimeActionOverlay(540, 960, 1.15, p, t, mood);
+    const vig = octx.createRadialGradient(W * 0.5, H * 0.42, 320, W * 0.5, H * 0.48, 1250);
+    vig.addColorStop(0, 'rgba(4, 6, 11, 0)');
+    vig.addColorStop(0.65, 'rgba(4, 6, 11, 0.25)');
+    vig.addColorStop(1, 'rgba(2, 4, 8, 0.82)');
+    octx.fillStyle = vig;
+    octx.fillRect(0, 0, W, H);
 
-  // Compact translucent floating callout pill/card (never blocking the whole anime scene)
-  if (shot.preset === 'mapStrike') {
-    const cx = 540;
-    const cy = 760;
-    const r = 135;
+    const topGrad = octx.createLinearGradient(0, 0, 0, 380);
+    topGrad.addColorStop(0, 'rgba(3, 5, 10, 0.88)');
+    topGrad.addColorStop(1, 'rgba(3, 5, 10, 0)');
+    octx.fillStyle = topGrad;
+    octx.fillRect(0, 0, W, 380);
+
+    const botGrad = octx.createLinearGradient(0, 1220, 0, H);
+    botGrad.addColorStop(0, 'rgba(3, 5, 10, 0)');
+    botGrad.addColorStop(0.45, 'rgba(3, 5, 10, 0.82)');
+    botGrad.addColorStop(1, 'rgba(2, 4, 8, 0.95)');
+    octx.fillStyle = botGrad;
+    octx.fillRect(0, 1220, W, H - 1220);
+
+    VIGNETTE_OVERLAY = ov;
+
+    const gc = document.createElement('canvas');
+    gc.width = 200;
+    gc.height = 200;
+    const gctx = gc.getContext('2d');
+    const imgData = gctx.createImageData(200, 200);
+    const rand = mulberry32(7788);
+    for (let i = 0; i < imgData.data.length; i += 4) {
+      const v = (rand() * 255) | 0;
+      imgData.data[i] = v;
+      imgData.data[i + 1] = v;
+      imgData.data[i + 2] = v;
+      imgData.data[i + 3] = 7;
+    }
+    gctx.putImageData(imgData, 0, 0);
+    GRAIN_PATTERN = ctx.createPattern(gc, 'repeat');
+
+    const pRand = mulberry32(3091);
+    SPARK_PARTICLES = Array.from({ length: 34 }, () => ({
+      x: pRand() * W,
+      y: 220 + pRand() * 1250,
+      r: 1.8 + pRand() * 3.2,
+      vx: (pRand() - 0.5) * 24,
+      vy: -14 - pRand() * 26,
+      alpha: 0.25 + pRand() * 0.5,
+      gold: pRand() > 0.35,
+    }));
+  }
+
+  function wrapTextLines(context, text, maxWidth) {
+    const words = String(text || '').split(/\s+/).filter(Boolean);
+    const rows = [];
+    let line = '';
+    for (const w of words) {
+      const test = line ? `${line} ${w}` : w;
+      if (context.measureText(test).width > maxWidth && line) {
+        rows.push(line);
+        line = w;
+      } else {
+        line = test;
+      }
+    }
+    if (line) rows.push(line);
+    return rows;
+  }
+
+  function drawStampBadge(text, cx, cy, angleDeg, scale, isGold) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+    ctx.translate(cx, cy);
+    ctx.rotate((angleDeg * Math.PI) / 180);
+    ctx.scale(scale, scale);
+
+    const color = isGold ? '#facc15' : '#ef4444';
+    const bg = isGold ? 'rgba(120, 53, 15, 0.55)' : 'rgba(127, 29, 29, 0.58)';
+
+    ctx.font = `900 34px ${FONT_IMPACT}`;
+    const metrics = ctx.measureText(text);
+    const bw = Math.max(200, metrics.width + 38);
+    const bh = 58;
+
+    ctx.fillStyle = bg;
+    ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-bw / 2 + 6, -bh / 2 + 6, bw - 12, bh - 12);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 0, 2);
+    ctx.restore();
+  }
+
+  function drawAnimeActionOverlay(cx, cy, scale, p, t, mood) {
+    const glow =
+      mood === 'gold'
+        ? 'rgba(250, 204, 21, 0.22)'
+        : mood === 'cyan'
+        ? 'rgba(56, 189, 248, 0.22)'
+        : 'rgba(239, 68, 68, 0.25)';
+    const lineColor = mood === 'gold' ? '#facc15' : mood === 'cyan' ? '#38bdf8' : '#ef4444';
+    const pulse = 0.85 + 0.15 * Math.sin(t * 5.5);
+
+    ctx.save();
+    ctx.translate(cx, cy + Math.sin(t * 2.6) * 6);
+    ctx.scale(scale, scale);
+
+    const rad = ctx.createRadialGradient(0, -140, 20, 0, -140, 340 * pulse);
+    rad.addColorStop(0, glow);
+    rad.addColorStop(1, 'rgba(4, 6, 11, 0)');
+    ctx.fillStyle = rad;
+    ctx.beginPath();
+    ctx.arc(0, -140, 340 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = lineColor;
+    ctx.globalAlpha = 0.28 + 0.12 * Math.sin(t * 4 + p * 6);
     ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.stroke();
+    for (let i = -2; i <= 2; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(i * 75 - 120, -340);
+      ctx.lineTo(i * 75 + 90, 220);
+      ctx.stroke();
+    }
 
-    const sweep = ((t * 150) % 360) * (Math.PI / 180);
-    ctx.strokeStyle = '#facc15';
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.cos(sweep) * r, cy + Math.sin(sweep) * r);
-    ctx.stroke();
+    ctx.globalAlpha = 0.78;
+    ctx.fillStyle = lineColor;
+    [-48, 48].forEach((ex) => {
+      ctx.beginPath();
+      ctx.arc(ex, -236, 5 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+    });
 
-    ctx.fillStyle = 'rgba(5, 8, 15, 0.72)';
-    ctx.fillRect(64, 1140, 952, 46);
+    ctx.restore();
+  }
+
+  function getShots() {
+    const lines = STATE.lines.lines || [];
+    const total = Number(STATE.lines.total_duration) || 50;
+    const rawShots = STATE.script.shots || STATE.script.scenePlan || [];
+
+    if (!lines.length) {
+      return [
+        {
+          index: 0,
+          start: 0,
+          end: total,
+          preset: 'dossierOpen',
+          stamp: 'CLASSIFIED',
+          tag: 'FILE // 001',
+          headline: STATE.script.topic || 'THE REDACTED FILES',
+          subline: STATE.script.category || 'DARK HISTORY',
+          data: {},
+        },
+      ];
+    }
+
+    return lines.map((line, i) => {
+      const s = rawShots.find((x) => Number(x.lineIndex) === i) || rawShots[i] || {};
+      const nextLine = lines[i + 1];
+      const preset = VALID_PRESETS.has(s.preset) ? s.preset : 'dossierOpen';
+      return {
+        index: i,
+        start: i === 0 ? 0 : line.start,
+        end: nextLine ? nextLine.start : total,
+        preset,
+        stamp: String(s.stamp || (preset === 'verdictStamp' ? 'DECLASSIFIED' : 'CLASSIFIED')).toUpperCase(),
+        tag: String(s.tag || `CASE // ${i + 1}`).toUpperCase(),
+        headline: String(s.headline || line.text).slice(0, 44).toUpperCase(),
+        subline: String(s.subline || STATE.script.category || 'DARK HISTORY & GEOPOLITICS'),
+        data: s.data || {},
+        line,
+      };
+    });
+  }
+
+  function drawTopHookHeader(shot, t, totalDuration) {
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(54, 72, 6, 42);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
     ctx.font = `700 18px ${FONT_MONO}`;
     ctx.fillStyle = '#facc15';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`SECTOR // ${String(d.coords || shot.subline).slice(0, 38)}`, 84, 1163);
+    ctx.fillText(`THE REDACTED FILES // ${shot.tag.slice(0, 24)}`, 72, 93);
+
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillText(String(d.bearing || 'ACTIVE TRACK').slice(0, 26), 996, 1163);
-    ctx.restore();
-  } else if (shot.preset === 'evidenceSplit') {
-    ctx.save();
-    ctx.fillStyle = 'rgba(9, 15, 26, 0.68)';
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1.5;
-    ctx.fillRect(64, 1030, 455, 130);
-    ctx.strokeRect(64, 1030, 455, 130);
-
-    ctx.fillStyle = 'rgba(28, 10, 18, 0.68)';
-    ctx.strokeStyle = '#ef4444';
-    ctx.fillRect(561, 1030, 455, 130);
-    ctx.strokeRect(561, 1030, 455, 130);
-
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `700 15px ${FONT_MONO}`;
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillText(String(d.leftTitle || 'OFFICIAL CLAIM').slice(0, 24), 82, 1044);
-    ctx.font = `700 20px ${FONT_SANS}`;
-    ctx.fillStyle = '#f8fafc';
-    wrapTextLines(ctx, (d.leftPoints && d.leftPoints[0]) || shot.subline, 418).slice(0, 2).forEach((ln, i) => {
-      ctx.fillText(ln, 82, 1070 + i * 28);
-    });
-
-    ctx.font = `700 15px ${FONT_MONO}`;
-    ctx.fillStyle = '#ef4444';
-    ctx.fillText(String(d.rightTitle || 'HIDDEN REALITY').slice(0, 24), 579, 1044);
-    ctx.font = `700 20px ${FONT_SANS}`;
-    ctx.fillStyle = '#fde68a';
-    wrapTextLines(ctx, (d.rightPoints && d.rightPoints[0]) || shot.headline, 418).slice(0, 2).forEach((ln, i) => {
-      ctx.fillText(ln, 579, 1070 + i * 28);
-    });
-    ctx.restore();
-  } else if (shot.preset === 'verdictStamp') {
-    const reveal = easeOutCubic(p * 2.5);
-    ctx.save();
-    ctx.globalAlpha = reveal;
-    ctx.fillStyle = 'rgba(10, 14, 24, 0.74)';
-    ctx.strokeStyle = '#facc15';
-    ctx.lineWidth = 2;
-    ctx.fillRect(64, 1045, 952, 118);
-    ctx.strokeRect(64, 1045, 952, 118);
-
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `700 16px ${FONT_MONO}`;
-    ctx.fillStyle = '#facc15';
-    ctx.fillText(String(d.status || 'VERIFIED FILE').slice(0, 40), 86, 1060);
-    ctx.font = `700 23px ${FONT_SANS}`;
-    ctx.fillStyle = '#ffffff';
-    wrapTextLines(ctx, d.finding || shot.subline, 908).slice(0, 2).forEach((ln, i) => {
-      ctx.fillText(ln, 86, 1088 + i * 30);
-    });
-    ctx.restore();
-  } else {
-    // Sleek single-line dossier telemetry strip near lower frame edge
-    ctx.save();
-    ctx.fillStyle = 'rgba(6, 10, 18, 0.68)';
-    ctx.fillRect(64, 1122, 952, 42);
-    ctx.fillStyle = '#ef4444';
-    ctx.fillRect(64, 1122, 5, 42);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
     ctx.font = `700 17px ${FONT_MONO}`;
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillText(`${String(d.date || STATE.script.year || 'ARCHIVE').toUpperCase()}  //  ${String(d.location || shot.subline).toUpperCase().slice(0, 46)}`, 82, 1143);
-    ctx.restore();
-  }
-}
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText(`${Math.max(0, Math.ceil(totalDuration - t))}S LEFT`, 1026, 93);
 
-function drawCaptions(t) {
-  const lines = STATE.lines.lines || [];
-  let activeLine = lines.find((l) => t >= l.start && t < l.end + 0.25);
-  if (!activeLine) {
-    activeLine = [...lines].reverse().find((l) => t >= l.start) || lines[0];
-  }
-  if (!activeLine) return;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(54, 124, 972, 4);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(54, 124, 972 * clamp01(t / totalDuration), 4);
 
-  const boxX = 52;
-  const boxY = 1235;
-  const boxW = 900;
-  const boxH = 275;
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(4, 7, 13, 0.86)';
-  ctx.fillRect(boxX, boxY, boxW, boxH);
-  ctx.strokeStyle = 'rgba(250, 204, 21, 0.35)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(boxX, boxY, boxW, boxH);
-  ctx.fillStyle = '#ef4444';
-  ctx.fillRect(boxX, boxY + boxH - 5, boxW, 5);
-
-  const words = activeLine.words && activeLine.words.length
-    ? activeLine.words
-    : activeLine.text.split(/\s+/).map((w) => ({ word: w, start: activeLine.start, end: activeLine.end }));
-
-  let activeIdx = words.findIndex((w) => t >= w.start && t <= w.end);
-  if (activeIdx === -1) {
-    activeIdx = words.findIndex((w) => w.start > t);
-    if (activeIdx === -1) activeIdx = words.length - 1;
-    else if (activeIdx > 0) activeIdx -= 1;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = `900 46px ${FONT_IMPACT}`;
+    const hLines = wrapTextLines(ctx, shot.headline, 660).slice(0, 2);
+    hLines.forEach((hl, i) => {
+      const hy = 144 + i * 50;
+      ctx.fillStyle = '#020408';
+      ctx.fillText(hl, 57, hy + 3);
+      ctx.fillStyle = i === hLines.length - 1 ? '#facc15' : '#ffffff';
+      ctx.fillText(hl, 54, hy);
+    });
   }
 
-  const chunkSize = 5;
-  const chunkStart = Math.floor(activeIdx / chunkSize) * chunkSize;
-  const chunk = words.slice(chunkStart, chunkStart + chunkSize);
+  function drawPresetVisualOverlay(shot, p, t) {
+    const d = shot.data || {};
+    const mood =
+      shot.preset === 'warRoomBrief'
+        ? 'cyan'
+        : shot.preset === 'mapStrike' || shot.preset === 'verdictStamp'
+        ? 'gold'
+        : 'crimson';
+    drawAnimeActionOverlay(540, 960, 1.15, p, t, mood);
 
-  ctx.font = `900 58px ${FONT_IMPACT}`;
-  const spaceW = 22;
-  const rows = [];
-  let curRow = [];
-  let curWidth = 0;
+    if (shot.preset === 'mapStrike') {
+      const cx = 540;
+      const cy = 760;
+      const r = 135;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
 
-  chunk.forEach((w, idx) => {
-    const label = String(w.word || '').toUpperCase();
-    const tw = ctx.measureText(label).width + 20;
-    if (curRow.length && curWidth + spaceW + tw > boxW - 56) {
-      rows.push({ items: curRow, width: curWidth });
-      curRow = [{ label, tw, globalIdx: chunkStart + idx, w }];
-      curWidth = tw;
-    } else {
-      curWidth += (curRow.length ? spaceW : 0) + tw;
-      curRow.push({ label, tw, globalIdx: chunkStart + idx, w });
-    }
-  });
-  if (curRow.length) rows.push({ items: curRow, width: curWidth });
+      const sweep = ((t * 150) % 360) * (Math.PI / 180);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(sweep) * r, cy + Math.sin(sweep) * r);
+      ctx.stroke();
 
-  const startY = boxY + (boxH - rows.length * 82) / 2 + 40;
-  rows.forEach((row, rIdx) => {
-    let rx = boxX + (boxW - row.width) / 2;
-    const ry = startY + rIdx * 82;
-    row.items.forEach((item) => {
-      const isAct = item.globalIdx === activeIdx && t >= item.w.start - 0.04;
-      const isSpoken = item.globalIdx < activeIdx;
-
-      if (isAct) {
-        ctx.fillStyle = 'rgba(220, 38, 38, 0.34)';
-        ctx.fillRect(rx - 4, ry - 36, item.tw + 8, 72);
-      }
-
+      ctx.fillStyle = 'rgba(5, 8, 15, 0.72)';
+      ctx.fillRect(64, 1140, 952, 46);
+      ctx.font = `700 18px ${FONT_MONO}`;
+      ctx.fillStyle = '#facc15';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#020408';
-      ctx.fillText(item.label, rx + 13, ry + 3);
-      ctx.fillStyle = isAct ? '#FACC15' : isSpoken ? '#E2E8F0' : '#FFFFFF';
-      ctx.fillText(item.label, rx + 10, ry);
-      rx += item.tw + spaceW;
+      ctx.fillText(`SECTOR // ${String(d.coords || shot.subline).slice(0, 38)}`, 84, 1163);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillText(String(d.bearing || 'ACTIVE TRACK').slice(0, 26), 996, 1163);
+      ctx.restore();
+    } else if (shot.preset === 'evidenceSplit') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(9, 15, 26, 0.68)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(64, 1030, 455, 130);
+      ctx.strokeRect(64, 1030, 455, 130);
+
+      ctx.fillStyle = 'rgba(28, 10, 18, 0.68)';
+      ctx.strokeStyle = '#ef4444';
+      ctx.fillRect(561, 1030, 455, 130);
+      ctx.strokeRect(561, 1030, 455, 130);
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = `700 15px ${FONT_MONO}`;
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillText(String(d.leftTitle || 'OFFICIAL CLAIM').slice(0, 24), 82, 1044);
+      ctx.font = `700 20px ${FONT_SANS}`;
+      ctx.fillStyle = '#f8fafc';
+      wrapTextLines(ctx, (d.leftPoints && d.leftPoints[0]) || shot.subline, 418)
+        .slice(0, 2)
+        .forEach((ln, i) => {
+          ctx.fillText(ln, 82, 1070 + i * 28);
+        });
+
+      ctx.font = `700 15px ${FONT_MONO}`;
+      ctx.fillStyle = '#ef4444';
+      ctx.fillText(String(d.rightTitle || 'HIDDEN REALITY').slice(0, 24), 579, 1044);
+      ctx.font = `700 20px ${FONT_SANS}`;
+      ctx.fillStyle = '#fde68a';
+      wrapTextLines(ctx, (d.rightPoints && d.rightPoints[0]) || shot.headline, 418)
+        .slice(0, 2)
+        .forEach((ln, i) => {
+          ctx.fillText(ln, 579, 1070 + i * 28);
+        });
+      ctx.restore();
+    } else if (shot.preset === 'verdictStamp') {
+      const reveal = easeOutCubic(p * 2.5);
+      ctx.save();
+      ctx.globalAlpha = reveal;
+      ctx.fillStyle = 'rgba(10, 14, 24, 0.74)';
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2;
+      ctx.fillRect(64, 1045, 952, 118);
+      ctx.strokeRect(64, 1045, 952, 118);
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = `700 16px ${FONT_MONO}`;
+      ctx.fillStyle = '#facc15';
+      ctx.fillText(String(d.status || 'VERIFIED FILE').slice(0, 40), 86, 1060);
+      ctx.font = `700 23px ${FONT_SANS}`;
+      ctx.fillStyle = '#ffffff';
+      wrapTextLines(ctx, d.finding || shot.subline, 908)
+        .slice(0, 2)
+        .forEach((ln, i) => {
+          ctx.fillText(ln, 86, 1088 + i * 30);
+        });
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.fillStyle = 'rgba(6, 10, 18, 0.68)';
+      ctx.fillRect(64, 1122, 952, 42);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(64, 1122, 5, 42);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 17px ${FONT_MONO}`;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(
+        `${String(d.date || STATE.script.year || 'ARCHIVE').toUpperCase()}  //  ${String(
+          d.location || shot.subline
+        )
+          .toUpperCase()
+          .slice(0, 46)}`,
+        82,
+        1143
+      );
+      ctx.restore();
+    }
+  }
+
+  function drawCaptions(t) {
+    const lines = STATE.lines.lines || [];
+    let activeLine = lines.find((l) => t >= l.start && t < l.end + 0.25);
+    if (!activeLine) {
+      activeLine = [...lines].reverse().find((l) => t >= l.start) || lines[0];
+    }
+    if (!activeLine) return;
+
+    const boxX = 52;
+    const boxY = 1235;
+    const boxW = 900;
+    const boxH = 275;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 7, 13, 0.86)';
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(boxX, boxY + boxH - 5, boxW, 5);
+
+    const words =
+      activeLine.words && activeLine.words.length
+        ? activeLine.words
+        : activeLine.text.split(/\s+/).map((w) => ({ word: w, start: activeLine.start, end: activeLine.end }));
+
+    let activeIdx = words.findIndex((w) => t >= w.start && t <= w.end);
+    if (activeIdx === -1) {
+      activeIdx = words.findIndex((w) => w.start > t);
+      if (activeIdx === -1) activeIdx = words.length - 1;
+      else if (activeIdx > 0) activeIdx -= 1;
+    }
+
+    const chunkSize = 5;
+    const chunkStart = Math.floor(activeIdx / chunkSize) * chunkSize;
+    const chunk = words.slice(chunkStart, chunkStart + chunkSize);
+
+    ctx.font = `900 58px ${FONT_IMPACT}`;
+    const spaceW = 22;
+    const rows = [];
+    let curRow = [];
+    let curWidth = 0;
+
+    chunk.forEach((w, idx) => {
+      const label = String(w.word || '').toUpperCase();
+      const tw = ctx.measureText(label).width + 20;
+      if (curRow.length && curWidth + spaceW + tw > boxW - 56) {
+        rows.push({ items: curRow, width: curWidth });
+        curRow = [{ label, tw, globalIdx: chunkStart + idx, w }];
+        curWidth = tw;
+      } else {
+        curWidth += (curRow.length ? spaceW : 0) + tw;
+        curRow.push({ label, tw, globalIdx: chunkStart + idx, w });
+      }
     });
-  });
-  ctx.restore();
-}
+    if (curRow.length) rows.push({ items: curRow, width: curWidth });
 
-window.renderFrameToJpeg = function (tSec, frameIdx) {
-  const t = Math.max(0, Number(tSec) || 0);
-  const f = Number(frameIdx) || Math.round(t * 24);
-  const total = Number(STATE.lines.total_duration) || 50;
+    const startY = boxY + (boxH - rows.length * 82) / 2 + 40;
+    rows.forEach((row, rIdx) => {
+      let rx = boxX + (boxW - row.width) / 2;
+      const ry = startY + rIdx * 82;
+      row.items.forEach((item) => {
+        const isAct = item.globalIdx === activeIdx && t >= item.w.start - 0.04;
+        const isSpoken = item.globalIdx < activeIdx;
 
-  const shots = getShots();
-  const activeShot = shots.find((s) => t >= s.start && t < s.end) || shots[shots.length - 1];
-  const shotDur = Math.max(0.5, activeShot.end - activeShot.start);
-  const p = clamp01((t - activeShot.start) / shotDur);
+        if (isAct) {
+          ctx.fillStyle = 'rgba(220, 38, 38, 0.34)';
+          ctx.fillRect(rx - 4, ry - 36, item.tw + 8, 72);
+        }
 
-  ctx.fillStyle = '#04060b';
-  ctx.fillRect(0, 0, W, H);
-
-  // Layer 1: Dynamic zoom/pan dark-anime plate
-  const plateName = PLATE_MAP[activeShot.preset] || 'dossier_desk';
-  const plate = PLATES[plateName];
-  if (plate) {
-    const zoom = 1.04 + p * 0.11;
-    const dir = activeShot.index % 2 === 0 ? 1 : -1;
-    const panX = dir * (p - 0.5) * 56;
-    const panY = (0.5 - p) * 40;
-    const shakeX = p < 0.18 ? Math.sin(f * 2.4) * 6 * (1 - p * 5.5) : 0;
-
-    ctx.save();
-    ctx.translate(W / 2 + panX + shakeX, H / 2 + panY);
-    ctx.scale(zoom, zoom);
-    ctx.drawImage(plate, -plate.width / 2, -plate.height / 2);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#020408';
+        ctx.fillText(item.label, rx + 13, ry + 3);
+        ctx.fillStyle = isAct ? '#FACC15' : isSpoken ? '#E2E8F0' : '#FFFFFF';
+        ctx.fillText(item.label, rx + 10, ry);
+        rx += item.tw + spaceW;
+      });
+    });
     ctx.restore();
   }
 
-  // Subtle cut flash on scene transition for high-energy pacing
-  if (p < 0.08) {
-    ctx.fillStyle = `rgba(239, 68, 68, ${((0.08 - p) * 2.2).toFixed(2)})`;
+  window.initCompositor = async function ({ plateDataUrls, script, lines }) {
+    STATE = { script: script || {}, lines: lines || {} };
+    buildStaticOverlays();
+    PLATES = {};
+    for (const [name, dataUrl] of Object.entries(plateDataUrls || {})) {
+      const img = await loadImage(dataUrl);
+      if (img) {
+        const off = document.createElement('canvas');
+        off.width = img.naturalWidth || img.width || 1200;
+        off.height = img.naturalHeight || img.height || 2100;
+        off.getContext('2d').drawImage(img, 0, 0);
+        PLATES[name] = off;
+      }
+    }
+  };
+
+  window.renderFrameToJpeg = function (tSec, frameIdx) {
+    const t = Math.max(0, Number(tSec) || 0);
+    const f = Number(frameIdx) || Math.round(t * 24);
+    const total = Number(STATE.lines.total_duration) || 50;
+
+    const shots = getShots();
+    const activeShot = shots.find((s) => t >= s.start && t < s.end) || shots[shots.length - 1];
+    const shotDur = Math.max(0.5, activeShot.end - activeShot.start);
+    const p = clamp01((t - activeShot.start) / shotDur);
+
+    ctx.fillStyle = '#04060b';
     ctx.fillRect(0, 0, W, H);
-  }
 
-  // Layer 2: Vignette + rising embers/sparks + film grain
-  if (VIGNETTE_OVERLAY) ctx.drawImage(VIGNETTE_OVERLAY, 0, 0);
+    const plateName = PLATE_MAP[activeShot.preset] || 'dossier_desk';
+    const plate = PLATES[plateName];
+    if (plate) {
+      const zoom = 1.04 + p * 0.11;
+      const dir = activeShot.index % 2 === 0 ? 1 : -1;
+      const panX = dir * (p - 0.5) * 56;
+      const panY = (0.5 - p) * 40;
+      const shakeX = p < 0.18 ? Math.sin(f * 2.4) * 6 * (1 - p * 5.5) : 0;
 
-  SPARK_PARTICLES.forEach((pt) => {
-    const dx = (pt.x + pt.vx * t + W) % W;
-    const dy = ((pt.y + pt.vy * t) % H + H) % H;
-    ctx.save();
-    ctx.globalAlpha = pt.alpha;
-    ctx.fillStyle = pt.gold ? '#facc15' : '#ef4444';
-    ctx.beginPath();
-    ctx.arc(dx, dy, pt.r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  });
+      ctx.save();
+      ctx.translate(W / 2 + panX + shakeX, H / 2 + panY);
+      ctx.scale(zoom, zoom);
+      ctx.drawImage(plate, -plate.width / 2, -plate.height / 2);
+      ctx.restore();
+    }
 
-  if (GRAIN_PATTERN) {
-    const gx = (f * 53) % 200;
-    const gy = (f * 79) % 200;
-    ctx.save();
-    ctx.translate(-gx, -gy);
-    ctx.fillStyle = GRAIN_PATTERN;
-    ctx.fillRect(gx, gy, W, H);
-    ctx.restore();
-  }
+    if (p < 0.08) {
+      ctx.fillStyle = `rgba(239, 68, 68, ${((0.08 - p) * 2.2).toFixed(2)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
 
-  // Layer 3 & 4: Top hook header, anime motion accents, stamp, captions
-  drawTopHookHeader(activeShot, t, total);
-  drawPresetVisualOverlay(activeShot, p, t);
+    if (VIGNETTE_OVERLAY) ctx.drawImage(VIGNETTE_OVERLAY, 0, 0);
 
-  const stampScale = 1.75 - 0.75 * easeOutBack(Math.min(1, p * 5));
-  drawStampBadge(activeShot.stamp, 86
+    SPARK_PARTICLES.forEach((pt) => {
+      const dx = (pt.x + pt.vx * t + W) % W;
+      const dy = (((pt.y + pt.vy * t) % H) + H) % H;
+      ctx.save();
+      ctx.globalAlpha = pt.alpha;
+      ctx.fillStyle = pt.gold ? '#facc15' : '#ef4444';
+      ctx.beginPath();
+      ctx.arc(dx, dy, pt.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    if (GRAIN_PATTERN) {
+      const gx = (f * 53) % 200;
+      const gy = (f * 79) % 200;
+      ctx.save();
+      ctx.translate(-gx, -gy);
+      ctx.fillStyle = GRAIN_PATTERN;
+      ctx.fillRect(gx, gy, W, H);
+      ctx.restore();
+    }
+
+    drawTopHookHeader(activeShot, t, total);
+    drawPresetVisualOverlay(activeShot, p, t);
+
+    const stampScale = 1.75 - 0.75 * easeOutBack(Math.min(1, p * 5));
+    drawStampBadge(activeShot.stamp, 865, 205, -8, stampScale, activeShot.stamp.includes('DECLASS'));
+
+    drawCaptions(t);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.font = `700 16px ${FONT_MONO}`;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.75)';
+    ctx.fillText(`THE REDACTED FILES // ${String(STATE.script.case_id || 'TRF-001')}`, 56, 1810);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#facc15';
+    ctx.fillText('EYES ONLY', 956, 1810);
+
+    return canvas.toDataURL('image/jpeg', 0.90).slice(23);
+  };
+
+  window.renderCoverToJpeg = function (scriptData) {
+    const s = scriptData || STATE.script || {};
+    ctx.fillStyle = '#04060b';
+    ctx.fillRect(0, 0, W, H);
+
+    const plate = PLATES.recon_night || PLATES.war_room_brief || PLATES.dossier_desk;
+    if (plate) {
+      ctx.save();
+      ctx.translate(W / 2, H / 2 - 80);
+      ctx.scale(1.12, 1.12);
+      ctx.drawImage(plate, -plate.width / 2, -plate.height / 2);
+      ctx.restore();
+    }
+
+    const spot = ctx.createRadialGradient(W * 0.5, H * 0.42, 40, W * 0.5, H * 0.42, 620);
+    spot.addColorStop(0, 'rgba(239, 68, 68, 0.45)');
+    spot.addColorStop(0.55, 'rgba(250, 204, 21, 0.14)');
+    spot.addColorStop(1, 'rgba(4, 6, 11, 0.85)');
+    ctx.fillStyle = spot;
+    ctx.fillRect(0, 0, W, H);
+
+    drawAnimeActionOverlay(W / 2, 920, 1.45, 0.6, 1.2, 'crimson');
+
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(64, 96, 8, 54);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 28px ${FONT_MONO}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('THE REDACTED FILES', 88, 123);
+
+    drawStampBadge('TOP SECRET', 855, 132, -8, 1.25, false);
+
+    const idx = Number(s.coverLineIndex ?? 0);
+    const coverLineObj = Array.isArray(s.lines) && s.lines[idx] ? s.lines[idx] : null;
+    const rawHook =
+      (coverLineObj && (coverLineObj.display || coverLineObj.text || coverLineObj)) ||
+      s.topic ||
+      'THEY BURIED THE TRUTH';
+    const shortHook = String(rawHook)
+      .replace(/#shorts/gi, '')
+      .replace(/[^\w\s'-]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 5)
+      .join(' ')
+      .toUpperCase();
+
+    const botShade = ctx.createLinearGradient(0, 1080, 0, 1840);
+    botShade.addColorStop(0, 'rgba(4, 6, 11, 0)');
+    botShade.addColorStop(0.32, 'rgba(4, 6, 11, 0.90)');
+    botShade.addColorStop(1, 'rgba(2, 4, 8, 0.98)');
+    ctx.fillStyle = botShade;
+    ctx.fillRect(0, 1080, W, 760);
+
+    ctx.font = `900 104px ${FONT_IMPACT}`;
+    const rows = wrapTextLines(ctx, shortHook, 940).slice(0, 3);
+    const startY = 1235;
+
+    rows.forEach((row, rIdx) => {
+      const ry = startY + rIdx * 112;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = '#000000';
+      ctx.fillText(row, W / 2 + 6, ry + 6);
+      ctx.fillStyle = rIdx === rows.length - 1 ? '#FACC15' : '#FFFFFF';
+      ctx.fillText(row, W / 2, ry);
+    });
+
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(150, startY + rows.length * 112 + 24, 780, 56);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 24px ${FONT_MONO}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(
+      `${String(s.year || 'ARCHIVE')}  •  ${String(s.category || 'DARK HISTORY').slice(0, 26).toUpperCase()}`,
+      W / 2,
+      startY + rows.length * 112 + 52
+    );
+
+    return canvas.toDataURL('image/jpeg', 0.94).slice(23);
+  };
+})();
+</script>
+</body>
+</html>
