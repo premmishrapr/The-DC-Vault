@@ -1,0 +1,16 @@
+{
+  "name": "redacted-archives-cloud",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Standalone fast cloud Shorts renderer for The Redacted Files (Dark History, Unsolved Mysteries & Geopolitics)",
+  "type": "module",
+  "scripts": {
+    "render": "node render.mjs"
+  },
+  "dependencies": {
+    "puppeteer": "^24.4.0"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

@@ -1,0 +1,153 @@
+name: The Redacted Files — Daily Shorts Cloud Automation
+
+on:
+  schedule:
+    # 1:00 PM IST (UTC+05:30)
+    - cron: '30 7 * * *'
+    # 8:00 PM IST (UTC+05:30)
+    - cron: '30 14 * * *'
+  workflow_dispatch:
+    inputs:
+      sr_no:
+        description: 'Optional Sr. No. override from "Shorts Topics" (blank = first Pending row)'
+        required: false
+        type: string
+        default: ''
+      privacy_status:
+        description: 'YouTube upload privacy status'
+        required: false
+        type: choice
+        options:
+          - public
+          - unlisted
+          - private
+        default: public
+      dry_run:
+        description: 'Dry run (generate script, audio, video & cover without uploading or marking Published)'
+        required: false
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+        default: 'false'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: redacted-archives-shorts-pipeline
+  cancel-in-progress: false
+
+env:
+  MAX_SHORTS_PER_DAY: '2'
+  WORKERS: '4'
+  PYTHONUNBUFFERED: '1'
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+  CHROME_PATH: '/usr/bin/google-chrome'
+  PUPPETEER_EXECUTABLE_PATH: '/usr/bin/google-chrome'
+
+jobs:
+  produce-and-publish:
+    name: Produce & Publish Short
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Remount /dev/shm to 2G
+        run: |
+          sudo mount -o remount,size=2G /dev/shm
+          df -h /dev/shm
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install FFmpeg, Xvfb, Google Chrome & Fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            xvfb \
+            ffmpeg \
+            wget \
+            ca-certificates \
+            fonts-liberation \
+            fonts-dejavu-core \
+            fonts-noto-core \
+            fonts-freefont-ttf
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/google-chrome.deb
+          sudo apt-get install -y --no-install-recommends /tmp/google-chrome.deb
+          rm -f /tmp/google-chrome.deb
+          google-chrome --version
+          ffmpeg -version | head -n 2
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade -r requirements.txt
+
+      - name: Install Node.js dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Run Shorts Orchestrator (Xvfb :99)
+        env:
+          DISPLAY: ':99'
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          SR_NO: ${{ github.event.inputs.sr_no || '' }}
+          PRIVACY_STATUS: ${{ github.event.inputs.privacy_status || 'public' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+        run: |
+          Xvfb :99 -screen 0 1080x1920x24 -ac +render -noreset >/tmp/xvfb.log 2>&1 &
+          XVFB_PID=$!
+          trap 'kill $XVFB_PID 2>/dev/null || true' EXIT
+          sleep 1
+          python orchestrate.py
+
+      - name: Upload workflow artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: redacted-files-short-${{ github.run_number }}
+          path: |
+            output/short.mp4
+            output/thumbnail.jpg
+            data/script.json
+            data/lines.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Commit updated published.json
+        if: ${{ success() && (github.event.inputs.dry_run != 'true') && (github.event.inputs.privacy_status != 'private') }}
+        run: |
+          if ! git diff --quiet published.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add published.json
+            git commit -m "chore: record published short [skip ci]"
+            git pull --rebase origin "${{ github.ref_name }}"
+            git push origin "HEAD:${{ github.ref_name }}"
+          else
+            echo "No changes to published.json."
+          fi

@@ -1,0 +1,33 @@
+# Runtime outputs & temporary audio/frame cache
+audio/
+data/
+output/
+cache/
+tmp/
+*.mp4
+*.m4a
+*.mp3
+*.wav
+*.png
+*.jpg
+*.jpeg
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Credentials & local env
+.env
+.env.*
+!.env.example
+client_secret*.json
+service_account*.json
+token*.json
+*.pem
+*.key
