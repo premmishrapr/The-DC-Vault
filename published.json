@@ -1,20 +1,13 @@
-{
-  "channel": "The Redacted Files",
-  "updated_at_utc": "2026-12-09T09:36:57.958650+00:00",
-  "items": [
-    {
-      "sr_no": "1",
-      "case_name": "Operation Trident",
-      "year": "1971",
-      "category_region": "Naval Warfare / Karachi",
-      "case_id": "TRF-001",
-      "video_id": "65FR6aZTYc4",
-      "url": "https://www.youtube.com/shorts/65FR6aZTYc4",
-      "seoTitle": "Three Tiny Boats Crippled Karachi in Ninety Minutes #Shorts",
-      "privacy_status": "public",
-      "thumbnail_uploaded": true,
-      "published_at_ist": "2026-12-09 15:06:57 IST",
-      "published_at_utc": "2026-12-09T09:36:57.958630+00:00"
-    }
-  ]
-}
+[
+  {
+    "sr_no": "2",
+    "row_number": 3,
+    "topic": "The Sinking of PNS Ghazi",
+    "video_id": "uB-EWptjUkQ",
+    "url": "[https://www.youtube.com/shorts/](https://www.youtube.com/shorts/)uB-EWptjUkQ",
+    "privacy_status": "public",
+    "published_at_ist": "2026-12-10 04:29:40 IST",
+    "published_at_utc": "2026-12-09T22:59:41Z",
+    "dry_run": false
+  }
+]
