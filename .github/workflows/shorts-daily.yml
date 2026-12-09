@@ -2,10 +2,10 @@ name: The Redacted Files — Daily Shorts Cloud Automation
 
 on:
   schedule:
-    # 1:00 PM IST (UTC+05:30)
-    - cron: '30 7 * * *'
-    # 8:00 PM IST (UTC+05:30)
-    - cron: '30 14 * * *'
+    # 5:00 PM EST / 3:30 AM IST (UTC-5)
+    - cron: '0 22 * * *'
+    # 8:30 PM EST / 7:00 AM IST (UTC+5:30)
+    - cron: '30 1 * * *'
   workflow_dispatch:
     inputs:
       sr_no:
@@ -40,7 +40,7 @@ concurrency:
 
 env:
   MAX_SHORTS_PER_DAY: '2'
-  WORKERS: '4'
+  WORKERS: '2'
   PYTHONUNBUFFERED: '1'
   PUPPETEER_SKIP_DOWNLOAD: 'true'
   CHROME_PATH: '/usr/bin/google-chrome'
