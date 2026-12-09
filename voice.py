@@ -101,6 +101,20 @@ def fallback_word_timings(text: str, start_offset: float, duration: float) -> li
     return result
 
 
+def _split_boundary_event(word_text: str, start_s: float, dur_s: float) -> list[dict[str, Any]]:
+    parts = [p for p in word_text.split() if p.strip()]
+    if len(parts) <= 1:
+        return [{"word": word_text, "start": start_s, "end": start_s + max(0.05, dur_s)}]
+    total_chars = sum(max(1, len(p)) for p in parts)
+    out: list[dict[str, Any]] = []
+    cur = start_s
+    for p in parts:
+        seg_dur = max(0.05, dur_s * (max(1, len(p)) / total_chars))
+        out.append({"word": p, "start": cur, "end": cur + seg_dur})
+        cur += seg_dur
+    return out
+
+
 async def synthesize_line_edge_tts(
     text: str,
     mp3_path: Path,
@@ -127,11 +141,7 @@ async def synthesize_line_edge_tts(
                     dur_s = float(chunk["duration"]) / 10_000_000.0
                     word_text = str(chunk.get("text", "")).strip()
                     if word_text:
-                        word_events.append({
-                            "word": word_text,
-                            "start": offset_s,
-                            "end": offset_s + max(0.05, dur_s),
-                        })
+                        word_events.extend(_split_boundary_event(word_text, offset_s, dur_s))
             if not audio_chunks:
                 raise RuntimeError("edge-tts returned zero audio bytes")
             mp3_path.write_bytes(b"".join(audio_chunks))
@@ -258,7 +268,6 @@ async def build_voice_and_timings(
     lines_out_path.parent.mkdir(parents=True, exist_ok=True)
     audio_dir.mkdir(parents=True, exist_ok=True)
 
-    # First synthesize all lines so we know exact speech length before assembling pauses
     synthesized_lines: list[dict[str, Any]] = []
     total_speech_sec = 0.0
     base_pauses: list[float] = []
@@ -311,7 +320,6 @@ async def build_voice_and_timings(
             "word_events": word_events,
         })
 
-    # Gently scale inter-line breath pauses if raw runtime is just slightly shy of 46s
     base_total = LEAD_IN_SECONDS + total_speech_sec + sum(base_pauses) + TAIL_OUT_SECONDS
     pauses = list(base_pauses)
     if base_total < target_min_sec and pauses:
@@ -332,9 +340,12 @@ async def build_voice_and_timings(
         line_end_sec = line_start_sec + line_dur
 
         line_words: list[dict[str, Any]] = []
+        max_rel_start = max(0.0, line_dur - 0.04)
         for w in item["word_events"]:
-            w_start = round(line_start_sec + min(line_dur - 0.03, max(0.0, w["start"])), 4)
-            w_end = round(line_start_sec + min(line_dur, max(w["start"] + 0.05, w["end"])), 4)
+            rel_start = min(max_rel_start, max(0.0, float(w["start"])))
+            rel_end = min(line_dur, max(rel_start + 0.04, float(w["end"])))
+            w_start = round(line_start_sec + rel_start, 4)
+            w_end = round(line_start_sec + rel_end, 4)
             entry = {"word": w["word"], "start": w_start, "end": w_end}
             line_words.append(entry)
             flat_words.append({**entry, "line_index": idx})
