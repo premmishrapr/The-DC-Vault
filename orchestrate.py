@@ -1,596 +1,547 @@
 #!/usr/bin/env python3
-"""Standalone cloud orchestrator for The Redacted Files YouTube Shorts pipeline.
-
-Flow:
-1. On scheduled runs, enforce count_uploaded_today_ist(yt) < MAX_SHORTS_PER_DAY.
-2. Read tab "Shorts Topics" from SHORTS_SHEET_ID; pick first Status == Pending row
-   (unless SR_NO override is provided), skipping rows already in published.json.
-3. Generate 46-54s documentary script (14-16 short lines, ~110-125 words, cliffhanger +
-   seamless loop to line 1), seoTitle (<=95 chars #Shorts), description, tags,
-   coverLineIndex, and shots via Gemini (gemini-2.5-flash with fallback models).
-4. Run voice.py (edge-tts en-US-ChristopherNeural + word timings + low-pass tension bed).
-5. Run render.mjs (1080x1920 @ 24fps dark-anime 2D canvas compositor + cover thumbnail).
-6. When DRY_RUN is false: upload MP4 + custom thumbnail (4 retries) via YouTube Data
-   API v3 using GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_REFRESH_TOKEN;
-   when PRIVACY_STATUS != private, update published.json and Sheet Status -> Published.
-"""
+"""End-to-end cloud orchestrator for The Redacted Files YouTube Shorts pipeline."""
 
 from __future__ import annotations
 
-import argparse
+import asyncio
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
-from dotenv import load_dotenv
 from google import genai
 from google.genai import types as genai_types
-from google.auth.transport.requests import Request
 from google.oauth2 import service_account
-from google.oauth2.credentials import Credentials as OAuthCredentials
+from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
-try:
-    IST = ZoneInfo("Asia/Kolkata")
-except ZoneInfoNotFoundError:
-    IST = timezone(timedelta(hours=5, minutes=30))
+from voice import build_voice_and_timings
 
+IST = ZoneInfo("Asia/Kolkata")
 ROOT_DIR = Path(__file__).resolve().parent
 DATA_DIR = ROOT_DIR / "data"
 AUDIO_DIR = ROOT_DIR / "audio"
 OUTPUT_DIR = ROOT_DIR / "output"
 PUBLISHED_PATH = ROOT_DIR / "published.json"
 
-SHEET_TAB_NAME = "Shorts Topics"
-VALID_PRESETS = (
+SCRIPT_PATH = DATA_DIR / "script.json"
+LINES_PATH = DATA_DIR / "lines.json"
+MIX_PATH = AUDIO_DIR / "mix.m4a"
+SHORT_MP4_PATH = OUTPUT_DIR / "short.mp4"
+THUMB_JPG_PATH = OUTPUT_DIR / "thumbnail.jpg"
+
+DEFAULT_SHEET_TAB = "Shorts Topics"
+DEFAULT_MAX_SHORTS_PER_DAY = 2
+DEFAULT_GEMINI_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-3.0-flash",
+    "gemini-3.5-flash-lite",
+]
+
+VALID_PRESETS = {
     "dossierOpen",
     "warRoomBrief",
     "mapStrike",
     "timelineShift",
     "evidenceSplit",
     "verdictStamp",
-)
-
-DEFAULT_GEMINI_MODELS = [
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
-]
-
-YOUTUBE_SCOPES = [
-    "https://www.googleapis.com/auth/youtube.upload",
-    "https://www.googleapis.com/auth/youtube.readonly",
-]
-SHEETS_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
+}
 
 
-def parse_bool(val: str | bool | None, default: bool = False) -> bool:
-    if isinstance(val, bool):
-        return val
-    if val is None:
+def env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
         return default
-    return str(val).strip().lower() in {"1", "true", "yes", "y", "on"}
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
-def col_index_to_a1(idx_zero_based: int) -> str:
-    n = idx_zero_based + 1
-    chars: list[str] = []
-    while n > 0:
-        n, rem = divmod(n - 1, 26)
-        chars.append(chr(65 + rem))
-    return "".join(reversed(chars))
-
-
-def normalize_key(text: str) -> str:
-    return re.sub(r"\s+", " ", str(text or "").strip().lower())
-
-
-def load_published_registry(path: Path = PUBLISHED_PATH) -> dict[str, Any]:
-    if not path.exists():
-        return {"channel": "The Redacted Files", "updated_at_utc": None, "items": []}
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if "items" not in data or not isinstance(data["items"], list):
-        data["items"] = []
-    return data
-
-
-def save_published_registry(data: dict[str, Any], path: Path = PUBLISHED_PATH) -> None:
-    data["updated_at_utc"] = datetime.now(timezone.utc).isoformat()
-    tmp_path = path.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp_path, path)
-
-
-def is_already_published(registry: dict[str, Any], sr_no: str, case_name: str) -> bool:
-    norm_sr = normalize_key(sr_no)
-    norm_case = normalize_key(case_name)
-    for item in registry.get("items", []):
-        if norm_sr and normalize_key(item.get("sr_no", "")) == norm_sr:
-            return True
-        item_name = item.get("case_name") or item.get("topic") or ""
-        if norm_case and normalize_key(item_name) == norm_case:
-            return True
-    return False
-
-
-def build_sheets_client() -> Any:
-    raw = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
+def parse_max_shorts_per_day() -> int:
+    raw = (os.getenv("MAX_SHORTS_PER_DAY") or "").strip()
     if not raw:
-        raise RuntimeError("Missing GOOGLE_SERVICE_ACCOUNT_JSON secret/env var")
+        return DEFAULT_MAX_SHORTS_PER_DAY
+    try:
+        val = int(raw)
+        return val if val > 0 else DEFAULT_MAX_SHORTS_PER_DAY
+    except ValueError:
+        return DEFAULT_MAX_SHORTS_PER_DAY
 
-    if raw.startswith("{"):
-        info = json.loads(raw)
-        creds = service_account.Credentials.from_service_account_info(info, scopes=SHEETS_SCOPES)
-    else:
-        sa_path = Path(raw)
-        if not sa_path.exists():
-            raise FileNotFoundError(f"Service account file not found: {sa_path}")
-        creds = service_account.Credentials.from_service_account_file(str(sa_path), scopes=SHEETS_SCOPES)
 
+def load_published_log() -> list[dict[str, Any]]:
+    if not PUBLISHED_PATH.exists():
+        return []
+    try:
+        data = json.loads(PUBLISHED_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict) and isinstance(data.get("entries"), list):
+            return data["entries"]
+    except Exception as exc:  # noqa: BLE001
+        print(f"[warn] Could not parse published.json ({exc}); starting fresh list.", file=sys.stderr)
+    return []
+
+
+def save_published_log(entries: list[dict[str, Any]]) -> None:
+    PUBLISHED_PATH.write_text(
+        json.dumps(entries, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+
+def count_uploaded_today_ist(entries: list[dict[str, Any]], today_str: str) -> int:
+    count = 0
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        if item.get("dry_run") is True:
+            continue
+        if not item.get("video_id"):
+            continue
+        ts_ist = str(item.get("published_at_ist") or "")
+        if ts_ist.startswith(today_str):
+            count += 1
+            continue
+        ts_utc = str(item.get("published_at_utc") or "")
+        if ts_utc:
+            try:
+                dt_ist = datetime.fromisoformat(ts_utc.replace("Z", "+00:00")).astimezone(IST)
+                if dt_ist.strftime("%Y-%m-%d") == today_str:
+                    count += 1
+            except ValueError:
+                pass
+    return count
+
+
+def get_sheets_service():
+    sa_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
+    if not sa_json:
+        raise RuntimeError("Missing GOOGLE_SERVICE_ACCOUNT_JSON environment variable.")
+    info = json.loads(sa_json)
+    creds = service_account.Credentials.from_service_account_info(
+        info,
+        scopes=["https://www.googleapis.com/auth/spreadsheets"],
+    )
     return build("sheets", "v4", credentials=creds, cache_discovery=False)
 
 
-def build_youtube_client() -> Any:
+def get_youtube_service():
     client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
     refresh_token = os.getenv("GOOGLE_REFRESH_TOKEN", "").strip()
-
     if not (client_id and client_secret and refresh_token):
         raise RuntimeError(
-            "Missing YouTube OAuth credentials (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN)"
+            "Missing YouTube OAuth credentials (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN)."
         )
-
-    creds = OAuthCredentials(
+    creds = Credentials(
         token=None,
         refresh_token=refresh_token,
         token_uri="https://oauth2.googleapis.com/token",
         client_id=client_id,
         client_secret=client_secret,
-        scopes=YOUTUBE_SCOPES,
+        scopes=["https://www.googleapis.com/auth/youtube.upload"],
     )
-    creds.refresh(Request())
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
 
 
-def count_uploaded_today_ist(yt: Any, now_ist: datetime | None = None) -> int:
-    """Count videos uploaded to the authenticated channel on today's IST calendar date."""
-    today_ist = (now_ist or datetime.now(IST)).astimezone(IST).date()
+def fetch_target_topic_row(sheets_svc, sheet_id: str, sr_no_override: str) -> dict[str, Any]:
+    tab_name = os.getenv("SHORTS_SHEET_TAB", DEFAULT_SHEET_TAB).strip() or DEFAULT_SHEET_TAB
+    range_name = f"'{tab_name}'!A:Z"
+    resp = sheets_svc.spreadsheets().values().get(spreadsheetId=sheet_id, range=range_name).execute()
+    values = resp.get("values") or []
+    if len(values) < 2:
+        raise RuntimeError(f"Sheet tab '{tab_name}' has no data rows.")
 
-    channels_resp = yt.channels().list(part="contentDetails", mine=True).execute()
-    channels = channels_resp.get("items") or []
-    if not channels:
-        raise RuntimeError("Authenticated YouTube account has no channels.")
+    headers = [str(h).strip() for h in values[0]]
+    header_map = {h.lower(): idx for idx, h in enumerate(headers) if h}
 
-    uploads_playlist_id = (
-        channels[0]
-        .get("contentDetails", {})
-        .get("relatedPlaylists", {})
-        .get("uploads")
-    )
-    if not uploads_playlist_id:
-        return 0
-
-    try:
-        playlist_resp = (
-            yt.playlistItems()
-            .list(part="snippet,contentDetails", playlistId=uploads_playlist_id, maxResults=25)
-            .execute()
-        )
-    except HttpError as err:
-        if getattr(err, "status_code", None) == 404 or (err.resp and err.resp.status == 404):
-            return 0
-        raise
-
-    count = 0
-    for item in playlist_resp.get("items") or []:
-        published_raw = (
-            item.get("contentDetails", {}).get("videoPublishedAt")
-            or item.get("snippet", {}).get("publishedAt")
-        )
-        if not published_raw:
-            continue
-        ts_utc = datetime.fromisoformat(published_raw.replace("Z", "+00:00"))
-        if ts_utc.astimezone(IST).date() == today_ist:
-            count += 1
-    return count
-
-
-def _resolve_header_map(headers: list[str]) -> dict[str, int]:
-    norm_headers = [normalize_key(h) for h in headers]
-
-    def find_col(aliases: tuple[str, ...]) -> int | None:
-        for alias in aliases:
-            if alias in norm_headers:
-                return norm_headers.index(alias)
+    def col_idx(*candidates: str) -> int | None:
+        for c in candidates:
+            if c.lower() in header_map:
+                return header_map[c.lower()]
         return None
 
-    mapping: dict[str, int] = {}
-    candidates = {
-        "sr_no": ("sr. no.", "sr no", "sr_no", "sr. no", "sr", "id", "no"),
-        "case_name": ("case name", "case", "topic", "subject", "title"),
-        "year": ("year", "era", "date", "timeline"),
-        "category_region": ("category / region", "category/region", "category", "region", "niche"),
-        "core_mystery": ("core mystery / operation", "core mystery", "mystery", "operation", "summary"),
-        "key_twist": ("key twist & verified outcome", "key twist", "verified outcome", "twist", "outcome"),
-        "video_hook": ("video hook / angle", "video hook", "hook / angle", "hook", "angle", "notes"),
-        "status": ("status", "state"),
-        "video_id": ("video id", "youtube video id", "yt video id", "video_id"),
-        "video_url": ("video url", "youtube url", "url", "link"),
-        "published_at": ("published at", "published_at", "timestamp"),
-    }
-    for key, aliases in candidates.items():
-        col_idx = find_col(aliases)
-        if col_idx is not None:
-            mapping[key] = col_idx
+    sr_col = col_idx("sr. no.", "sr no", "sr_no", "s.no.", "sno", "id")
+    if sr_col is None:
+        sr_col = 0
+    topic_col = col_idx("topic", "title", "subject", "case")
+    if topic_col is None:
+        topic_col = 1
+    cat_col = col_idx("category", "genre", "type")
+    year_col = col_idx("year", "era", "date", "period")
+    status_col = col_idx("status", "state")
+    notes_col = col_idx("notes", "angle", "hook", "summary", "context", "details")
+    vid_col = col_idx("youtube_id", "video_id", "youtube id", "video id")
+    url_col = col_idx("youtube_url", "video_url", "youtube url", "url")
+    pub_col = col_idx("published_at", "published at", "published_date")
 
-    if "case_name" not in mapping or "status" not in mapping:
-        raise RuntimeError(
-            f'Sheet tab "{SHEET_TAB_NAME}" must include "Case Name" and "Status" columns. Found headers: {headers}'
-        )
-    return mapping
-
-
-def fetch_target_row(
-    sheets: Any,
-    sheet_id: str,
-    registry: dict[str, Any],
-    requested_sr_no: str = "",
-) -> tuple[dict[str, Any] | None, dict[str, int]]:
-    range_name = f"'{SHEET_TAB_NAME}'!A1:Z"
-    resp = sheets.spreadsheets().values().get(spreadsheetId=sheet_id, range=range_name).execute()
-    rows = resp.get("values") or []
-    if len(rows) < 2:
-        return None, {}
-
-    headers = rows[0]
-    col_map = _resolve_header_map(headers)
-
-    def cell(row: list[str], key: str) -> str:
-        idx = col_map.get(key)
+    def cell(row: list[Any], idx: int | None) -> str:
         if idx is None or idx >= len(row):
             return ""
         return str(row[idx]).strip()
 
-    req_norm = normalize_key(requested_sr_no)
+    target_sr = sr_no_override.strip()
+    chosen_row_num: int | None = None
+    chosen_row: list[Any] | None = None
 
-    for row_num, row in enumerate(rows[1:], start=2):
-        case_name = cell(row, "case_name")
-        if not case_name:
+    for r_offset, row in enumerate(values[1:], start=2):
+        if not any(str(c).strip() for c in row):
             continue
-        sr_no = cell(row, "sr_no") or str(row_num - 1)
-        row_payload = {
-            "row_number": row_num,
-            "sr_no": sr_no,
-            "case_name": case_name,
-            "year": cell(row, "year"),
-            "category_region": cell(row, "category_region") or "Dark History & Geopolitics",
-            "core_mystery": cell(row, "core_mystery"),
-            "key_twist": cell(row, "key_twist"),
-            "video_hook": cell(row, "video_hook"),
-            "status": cell(row, "status"),
-        }
+        row_sr = cell(row, sr_col)
+        row_topic = cell(row, topic_col)
+        row_status = cell(row, status_col)
 
-        if req_norm:
-            if normalize_key(sr_no) == req_norm or (
-                sr_no.isdigit() and req_norm.isdigit() and int(sr_no) == int(req_norm)
-            ):
-                return row_payload, col_map
-            continue
-
-        if normalize_key(row_payload["status"]) == "pending":
-            if is_already_published(registry, sr_no, case_name):
-                print(
-                    f"[orchestrate] Skipping Sr. No. {sr_no} ('{case_name}') — already in published.json."
-                )
+        if target_sr:
+            if row_sr == target_sr or row_sr.lstrip("0") == target_sr.lstrip("0"):
+                chosen_row_num = r_offset
+                chosen_row = row
+                break
+        else:
+            if not row_topic:
                 continue
-            return row_payload, col_map
+            if row_status.lower() in {"", "pending", "queued", "ready", "draft"}:
+                chosen_row_num = r_offset
+                chosen_row = row
+                break
 
-    return None, col_map
+    if chosen_row is None or chosen_row_num is None:
+        if target_sr:
+            raise RuntimeError(f"No matching row found for SR_NO='{target_sr}' in '{tab_name}'.")
+        raise RuntimeError(f"No Pending topic row found in '{tab_name}'.")
+
+    return {
+        "sheet_id": sheet_id,
+        "tab_name": tab_name,
+        "row_number": chosen_row_num,
+        "sr_no": cell(chosen_row, sr_col) or str(chosen_row_num - 1),
+        "topic": cell(chosen_row, topic_col),
+        "category": cell(chosen_row, cat_col) or "Dark History & Geopolitics",
+        "year": cell(chosen_row, year_col) or "Classified Archive",
+        "status": cell(chosen_row, status_col) or "Pending",
+        "notes": cell(chosen_row, notes_col),
+        "cols": {
+            "status": status_col,
+            "video_id": vid_col,
+            "video_url": url_col,
+            "published_at": pub_col,
+        },
+    }
 
 
-def mark_sheet_row_published(
-    sheets: Any,
-    sheet_id: str,
+def col_to_a1(col_idx: int) -> str:
+    n = col_idx + 1
+    letters = ""
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        letters = chr(65 + rem) + letters
+    return letters
+
+
+def update_sheet_published(
+    sheets_svc,
     row_info: dict[str, Any],
-    col_map: dict[str, int],
     video_id: str,
-    video_url: str,
     published_at_ist: str,
 ) -> None:
+    tab_name = row_info["tab_name"]
+    sheet_id = row_info["sheet_id"]
     row_num = row_info["row_number"]
-    updates: list[dict[str, Any]] = []
+    cols = row_info["cols"]
+    watch_url = f"https://www.youtube.com/shorts/{video_id}"
 
-    def add_update(key: str, value: str) -> None:
-        if key in col_map:
-            col_a1 = col_index_to_a1(col_map[key])
-            updates.append({
-                "range": f"'{SHEET_TAB_NAME}'!{col_a1}{row_num}",
-                "values": [[value]],
-            })
+    updates: list[tuple[int, str]] = []
+    if cols["status"] is not None:
+        updates.append((cols["status"], "Published"))
+    if cols["video_id"] is not None:
+        updates.append((cols["video_id"], video_id))
+    if cols["video_url"] is not None:
+        updates.append((cols["video_url"], watch_url))
+    if cols["published_at"] is not None:
+        updates.append((cols["published_at"], published_at_ist))
 
-    add_update("status", "Published")
-    add_update("video_id", video_id)
-    add_update("video_url", video_url)
-    add_update("published_at", published_at_ist)
-
-    if updates:
-        sheets.spreadsheets().values().batchUpdate(
+    if not updates:
+        range_a1 = f"'{tab_name}'!F{row_num}:I{row_num}"
+        body = {"values": [["Published", video_id, watch_url, published_at_ist]]}
+        sheets_svc.spreadsheets().values().update(
             spreadsheetId=sheet_id,
-            body={"valueInputOption": "USER_ENTERED", "data": updates},
+            range=range_a1,
+            valueInputOption="USER_ENTERED",
+            body=body,
         ).execute()
+        return
 
-
-def build_gemini_prompt(row_info: dict[str, Any], pacing_feedback: str = "") -> str:
-    sr_no = str(row_info.get("sr_no") or "1")
-    case_name = row_info["case_name"]
-    year = row_info.get("year") or "Unknown"
-    category_region = row_info.get("category_region") or "Dark History & Geopolitics"
-    core_mystery = row_info.get("core_mystery") or ""
-    key_twist = row_info.get("key_twist") or ""
-    video_hook = row_info.get("video_hook") or ""
-    feedback_block = f"\nPACING ADJUSTMENT REQUIRED: {pacing_feedback}" if pacing_feedback else ""
-    case_num = sr_no.zfill(3) if sr_no.isdigit() else "001"
-
-    return f"""You are the lead documentary scriptwriter and visual director for the English YouTube Shorts channel "The Redacted Files" (Dark History, Unsolved Mysteries & Geopolitics).
-
-CASE DOSSIER:
-- Case Name: {case_name}
-- Year: {year}
-- Category / Region: {category_region}
-- Core Mystery / Operation: {core_mystery}
-- Key Twist & Verified Outcome: {key_twist}
-- Video Hook / Angle: {video_hook}{feedback_block}
-
-Write a tense, literary, factually grounded 46–54 second documentary Short in strict JSON format.
-
-STRICT FACTUAL & GEOGRAPHY RULES:
-- Every sea, harbor, city, country, date, vessel, and historical outcome MUST strictly match the Case Dossier above. Never substitute a different sea, region, or event (for example, never confuse Karachi Harbor / Arabian Sea with the Black Sea).
-- If a detail is not in the Case Dossier and not a verified historical fact of this exact case, keep it general rather than inventing specific locations or numbers.
-
-STRICT REQUIREMENTS:
-1. "lines": array of 14 to 16 crisp narration strings.
-  - Total word count across all lines MUST be ~110–125 words (calibrated for 46–54s runtime with atmospheric pauses).
-  - Line 1 must open mid-suspense based on the Video Hook / Angle.
-  - Deliver verified dates, geopolitical/historical stakes, and the Key Twist & Verified Outcome with razor-sharp pacing.
-  - The final line MUST end on a sharp cliffhanger that loops seamlessly right back into Line 1 (so rewatching feels continuous!).
-  - Clean spoken English only (no markdown asterisks, brackets, or visual symbols in spoken lines).
-2. "shots": array of shot objects aligned 1-to-1 (`lineIndex` 0 through len(lines)-1).
-  - Each "preset" MUST be one of:
-     "dossierOpen", "warRoomBrief", "mapStrike", "timelineShift", "evidenceSplit", "verdictStamp"
-- Use at least 4 distinct presets. Start with "dossierOpen" or "warRoomBrief" and finish the final shot with "verdictStamp".
-- Each shot object has:
-  - "lineIndex": integer
-  - "preset": preset name
-  - "stamp": short uppercase stamp ("CLASSIFIED", "REDACTED", "EYES ONLY", or "DECLASSIFIED")
-  - "tag": 3-4 word uppercase tactical label (e.g. "FILE // 1971-HARBOR")
-  - "headline": 2-5 word visual title
-  - "subline": concise location/year subtitle matching the dossier
-  - "data": rich preset-specific metadata tailored to this exact case:
-    - dossierOpen: {{ "subject": "...", "date": "...", "location": "...", "status": "...", "snippet": "...", "redactedWord": "..." }}
-    - warRoomBrief: {{ "sector": "...", "frequency": "...", "alert": "..." }}
-    - mapStrike: {{ "originLabel": "...", "targetLabel": "...", "coords": "...", "bearing": "...", "originX": 190, "originY": 440, "targetX": 680, "targetY": 220 }}
-    - timelineShift: {{ "activeIndex": 0..3, "events": [ {{ "year": "...", "title": "...", "note": "..." }} ] }}
-    - evidenceSplit: {{ "leftTitle": "...", "leftPoints": ["...", "...", "..."], "rightTitle": "...", "rightPoints": ["...", "...", "..."], "mismatchLabel": "CONFLICT" }}
-    - verdictStamp: {{ "status": "...", "finding": "...", "question": "..." }}
-3. Packaging metadata:
-- "case_id": "TRF-{case_num}"
-  - "seoTitle": punchy documentary title <= 95 characters ending with "#Shorts"
-  - "description": 2-3 compelling sentences + hashtags (#Shorts #TheRedactedFiles ...)
-  - "tags": array of 10-14 search tags (without #)
-  - "coverLineIndex": 0-based integer index of the single strongest hook line for the cover thumbnail
-
-Return ONLY valid JSON with keys: case_id, seoTitle, description, tags, coverLineIndex, lines, shots."""
-
-
-def _build_default_shot_data(
-    preset: str,
-    line_text: str,
-    row_info: dict[str, Any],
-    idx: int,
-) -> dict[str, Any]:
-    case_name = row_info["case_name"]
-    year = row_info.get("year") or "CLASSIFIED"
-    category = row_info.get("category_region") or "Dark History & Geopolitics"
-    twist = row_info.get("key_twist") or line_text
-
-    if preset == "warRoomBrief":
-        return {
-            "sector": category,
-            "frequency": f"CH-{10 + (idx % 9)}.4 MHz // ENCRYPTED",
-            "alert": "CONDITION RED" if idx % 2 == 0 else "ACTIVE INTERCEPT",
+    data_payload = [
+        {
+            "range": f"'{tab_name}'!{col_to_a1(c_idx)}{row_num}",
+            "values": [[val]],
         }
-    if preset == "mapStrike":
-        return {
-            "originLabel": "LAUNCH SECTOR",
-            "targetLabel": case_name[:18].upper(),
-            "coords": f"{category[:24].upper()} // {year}",
-            "bearing": f"VEC {110 + ((idx * 37) % 220)}° // {year}",
-            "originX": 185,
-            "originY": 450,
-            "targetX": 640,
-            "targetY": 230,
+        for c_idx, val in updates
+    ]
+    sheets_svc.spreadsheets().values().batchUpdate(
+        spreadsheetId=sheet_id,
+        body={"valueInputOption": "USER_ENTERED", "data": data_payload},
+    ).execute()
+
+
+def build_gemini_prompt(row_info: dict[str, Any]) -> str:
+    topic = row_info["topic"]
+    category = row_info["category"]
+    year = row_info["year"]
+    notes = row_info["notes"]
+
+    return f"""You are the lead documentary scriptwriter & visual director for "The Redacted Files", a high-retention 9:16 YouTube Shorts channel covering dark history, covert operations, unsolved mysteries, and geopolitics.
+
+Topic: {topic}
+Category: {category}
+Time Period / Year: {year}
+Editorial Notes / Angle: {notes or "Uncover the hidden turning point, documented facts, and lingering mystery."}
+
+Write a punchy, high-tension narration script designed to run ~46 to 53 seconds when spoken briskly (~115 to 138 words total across 7 to 9 short lines).
+
+Rules for narration lines:
+- Line 0 MUST be a scroll-stopping hook (6-12 words) that creates immediate curiosity or tension without clichés.
+- Each line should be 1-2 crisp sentences (roughly 10-18 words) that sound natural when read aloud by a documentary narrator.
+- Do NOT put hashtags or stage directions inside spoken text.
+- End with a gripping final takeaway or unanswered question.
+
+Also design a matching `shots` array with one entry per line (`lineIndex` 0..N-1). Each shot must use one of these exact presets:
+"dossierOpen", "warRoomBrief", "mapStrike", "timelineShift", "evidenceSplit", "verdictStamp".
+
+Return ONLY valid JSON matching this schema:
+{{
+  "case_id": "TRF-XXX",
+  "topic": "{topic}",
+  "category": "{category}",
+  "year": "{year}",
+  "coverLineIndex": 0,
+  "youtube_title": "Punchy YouTube Short title under 85 chars with #shorts",
+  "youtube_description": "2-3 sentence documentary description + #shorts #history #mystery",
+  "tags": ["redacted files", "dark history", "mystery", "geopolitics", "shorts"],
+  "lines": [
+    {{
+      "text": "Spoken line text here.",
+      "display": "Optional punchier display caption (or same as text)",
+      "pause_after": 0.14
+    }}
+  ],
+  "shots": [
+    {{
+      "lineIndex": 0,
+      "preset": "dossierOpen",
+      "stamp": "CLASSIFIED",
+      "tag": "FILE // 01",
+      "headline": "SHORT UPPERCASE HEADLINE",
+      "subline": "Brief context line",
+      "data": {{
+        "date": "{year}",
+        "location": "Key location or archive source",
+        "coords": "Optional coordinates or sector",
+        "bearing": "Optional status/vector",
+        "leftTitle": "CLAIM",
+        "leftPoints": ["Official narrative point"],
+        "rightTitle": "RECORD",
+        "rightPoints": ["Declassified or conflicting detail"],
+        "status": "STATUS LABEL",
+        "finding": "Key takeaway for verdictStamp"
+      }}
+    }}
+  ]
+}}
+"""
+
+
+def build_fallback_script(row_info: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic documentary script when external LLM models are unavailable."""
+    topic = row_info["topic"]
+    category = row_info["category"]
+    year = row_info["year"]
+    notes = row_info["notes"] or "Official accounts left critical gaps that only later records exposed."
+
+    raw_lines = [
+        f"What really happened behind {topic} was buried for years.",
+        f"Recorded under {year}, this file sits inside {category} for a reason.",
+        notes if len(notes) <= 130 else notes[:127].rsplit(" ", 1)[0] + ".",
+        "At first, the public explanation sounded neat, tidy, and completely settled.",
+        "Yet every new document pushed the timeline further off the official map.",
+        "Key decisions happened behind closed doors with no public transcript.",
+        "By the time questions reached the surface, crucial records had already vanished.",
+        "Nothing about this case ends cleanly, and the biggest question still remains.",
+    ]
+    presets = [
+        "dossierOpen",
+        "warRoomBrief",
+        "evidenceSplit",
+        "timelineShift",
+        "mapStrike",
+        "warRoomBrief",
+        "evidenceSplit",
+        "verdictStamp",
+    ]
+    lines_out = [{"text": ln, "display": ln, "pause_after": 0.12} for ln in raw_lines]
+    shots_out = [
+        {
+            "lineIndex": i,
+            "preset": presets[i % len(presets)],
+            "stamp": "DECLASSIFIED" if i == len(raw_lines) - 1 else "CLASSIFIED",
+            "tag": f"CASE // {i + 1:02d}",
+            "headline": topic[:40].upper(),
+            "subline": f"{year} • {category}",
+            "data": {
+                "date": year,
+                "location": category,
+                "coords": "38.9072° N, 77.0369° W",
+                "bearing": "ARCHIVE TRACE",
+                "leftTitle": "OFFICIAL STORY",
+                "leftPoints": ["Initial public briefing"],
+                "rightTitle": "FILE RECORD",
+                "rightPoints": ["Unanswered contradictions"],
+                "status": "OPEN ARCHIVE",
+                "finding": "Key details remain contested in public records.",
+            },
         }
-    if preset == "timelineShift":
-        return {
-            "activeIndex": min(3, idx % 4),
-            "events": [
-                {"year": str(year), "title": case_name[:28].upper(), "note": (row_info.get("core_mystery") or line_text)[:42]},
-                {"year": "PHASE II", "title": "TACTICAL ESCALATION", "note": line_text[:42]},
-                {"year": "OUTCOME", "title": "VERIFIED IMPACT", "note": twist[:42]},
-                {"year": "ARCHIVE", "title": "FILE RECORDED", "note": category[:42]},
-            ],
-        }
-    if preset == "evidenceSplit":
-        return {
-            "leftTitle": "INITIAL BRIEF",
-            "leftPoints": [
-                (row_info.get("core_mystery") or line_text)[:60],
-                f"Sector: {category[:48]}",
-                f"Era: {str(year)[:48]}",
-            ],
-            "rightTitle": "VERIFIED RECORD",
-            "rightPoints": [
-                twist[:60],
-                line_text[:60],
-                "Declassified dossier log",
-            ],
-            "mismatchLabel": "CONFLICT",
-        }
-    if preset == "verdictStamp":
-        return {
-            "status": f"ARCHIVE STATUS // {year}",
-            "finding": twist[:120],
-            "question": f"HOW DID {case_name[:28].upper()} CHANGE THE BOARD?",
-        }
-    return {
-        "subject": case_name[:32],
-        "date": str(year)[:24],
-        "location": category[:32],
-        "status": "CLASSIFIED DOSSIER",
-        "snippet": line_text[:120],
-        "redactedWord": case_name[:24].upper(),
+        for i in range(len(raw_lines))
+    ]
+    parsed = {
+        "case_id": f"TRF-{str(row_info['sr_no']).zfill(3)}",
+        "topic": topic,
+        "category": category,
+        "year": year,
+        "coverLineIndex": 0,
+        "youtube_title": f"{topic[:70]} #shorts",
+        "youtube_description": f"{topic} ({year}). {notes} #shorts #darkhistory #mystery",
+        "tags": ["the redacted files", "dark history", "mystery", "geopolitics", "shorts"],
+        "lines": lines_out,
+        "shots": shots_out,
     }
+    return validate_and_normalize_script(parsed, row_info)
 
 
-def validate_and_normalize_script(
-    payload: dict[str, Any],
-    row_info: dict[str, Any],
-) -> dict[str, Any]:
-    case_name = row_info["case_name"]
-    category = row_info.get("category_region") or "Dark History & Geopolitics"
-    sr_no = str(row_info.get("sr_no") or "1")
+def validate_and_normalize_script(parsed: dict[str, Any], row_info: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(parsed, dict):
+        raise ValueError("Gemini response is not a JSON object.")
 
-    raw_lines = payload.get("lines")
-    if not isinstance(raw_lines, list) or not (14 <= len(raw_lines) <= 16):
-        raise ValueError(
-            f"Expected 14-16 lines, got {len(raw_lines) if isinstance(raw_lines, list) else type(raw_lines)}"
-        )
+    raw_lines = parsed.get("lines")
+    if not isinstance(raw_lines, list) or not raw_lines:
+        raise ValueError("Script JSON missing non-empty 'lines' array.")
 
-    normalized_lines: list[dict[str, Any]] = []
-    word_count = 0
-    for idx, entry in enumerate(raw_lines):
-        text = entry.get("text", "") if isinstance(entry, dict) else str(entry)
-        text = re.sub(r"\s+", " ", text).strip()
-        if not text:
-            raise ValueError(f"Line {idx} is empty")
-        word_count += len(text.split())
-        normalized_lines.append({"index": idx, "text": text, "display": text})
+    norm_lines: list[dict[str, Any]] = []
+    total_words = 0
+    for item in raw_lines:
+        if isinstance(item, str):
+            txt = item.strip()
+            disp = txt
+            pause = 0.14
+        elif isinstance(item, dict):
+            txt = str(item.get("text") or item.get("display") or "").strip()
+            disp = str(item.get("display") or txt).strip()
+            pause = item.get("pause_after", 0.14)
+            try:
+                pause = max(0.05, min(0.40, float(pause)))
+            except (TypeError, ValueError):
+                pause = 0.14
+        else:
+            continue
+        if not txt:
+            continue
+        total_words += len(txt.split())
+        norm_lines.append({"text": txt, "display": disp or txt, "pause_after": pause})
 
-    if word_count < 85 or word_count > 160:
-        raise ValueError(
-            f"Word count {word_count} outside expected bounds (85..160) for ~110-125 word target"
-        )
+    if not norm_lines:
+        raise ValueError("No valid spoken lines after normalization.")
 
-    raw_shots = payload.get("shots") or payload.get("scenePlan") or []
-    if not isinstance(raw_shots, list) or len(raw_shots) < len(normalized_lines):
-        raise ValueError("shots must match line count (14-16 shots)")
+    raw_shots = parsed.get("shots")
+    shots_by_idx: dict[int, dict[str, Any]] = {}
+    if isinstance(raw_shots, list):
+        for pos, s in enumerate(raw_shots):
+            if not isinstance(s, dict):
+                continue
+            try:
+                l_idx = int(s.get("lineIndex", pos))
+            except (TypeError, ValueError):
+                l_idx = pos
+            shots_by_idx[l_idx] = s
 
-    normalized_shots: list[dict[str, Any]] = []
-    for idx, line_obj in enumerate(normalized_lines):
-        shot = raw_shots[idx] if idx < len(raw_shots) and isinstance(raw_shots[idx], dict) else {}
-        preset = str(shot.get("preset", "")).strip()
+    default_presets = ["dossierOpen", "warRoomBrief", "mapStrike", "timelineShift", "evidenceSplit", "verdictStamp"]
+    norm_shots: list[dict[str, Any]] = []
+    for i, line_obj in enumerate(norm_lines):
+        s = shots_by_idx.get(i) or {}
+        preset = str(s.get("preset") or "").strip()
         if preset not in VALID_PRESETS:
-            preset = (
-                "verdictStamp"
-                if idx == len(normalized_lines) - 1
-                else VALID_PRESETS[idx % (len(VALID_PRESETS) - 1)]
-            )
-        raw_data = shot.get("data") if isinstance(shot.get("data"), dict) else {}
-        merged_data = _build_default_shot_data(preset, line_obj["text"], row_info, idx)
-        for k, v in raw_data.items():
-            if v is not None and v != "":
-                merged_data[k] = v
-
-        normalized_shots.append({
-            "lineIndex": idx,
+            preset = "verdictStamp" if i == len(norm_lines) - 1 else default_presets[i % len(default_presets)]
+        stamp = str(s.get("stamp") or ("DECLASSIFIED" if preset == "verdictStamp" else "CLASSIFIED")).strip().upper()
+        tag = str(s.get("tag") or f"FILE // {i + 1:02d}").strip().upper()
+        headline = str(s.get("headline") or line_obj["display"]).strip()[:44].upper()
+        subline = str(s.get("subline") or row_info["category"]).strip()[:80]
+        s_data = s.get("data") if isinstance(s.get("data"), dict) else {}
+        norm_shots.append({
+            "lineIndex": i,
             "preset": preset,
-            "stamp": str(
-                shot.get("stamp") or ("REDACTED" if preset == "verdictStamp" else "CLASSIFIED")
-            ).upper(),
-            "tag": str(shot.get("tag") or f"EXHIBIT // {idx + 1:02d}").upper(),
-            "headline": str(shot.get("headline") or case_name[:42]).strip(),
-            "subline": str(shot.get("subline") or category).strip(),
-            "data": merged_data,
+            "stamp": stamp,
+            "tag": tag,
+            "headline": headline,
+            "subline": subline,
+            "data": s_data,
         })
 
-    normalized_shots[-1]["preset"] = "verdictStamp"
-    normalized_shots[-1]["stamp"] = "DECLASSIFIED"
+    topic = str(parsed.get("topic") or row_info["topic"]).strip()
+    category = str(parsed.get("category") or row_info["category"]).strip()
+    year = str(parsed.get("year") or row_info["year"]).strip()
+    case_id = str(parsed.get("case_id") or f"TRF-{str(row_info['sr_no']).zfill(3)}").strip()
 
-    seo_title = str(payload.get("seoTitle") or payload.get("title") or f"{case_name} #Shorts").strip()
-    if "#shorts" not in seo_title.lower():
-        seo_title = f"{seo_title[:86].rstrip()} #Shorts"
-    if len(seo_title) > 95:
-        base = re.sub(r"\s*#shorts\b", "", seo_title, flags=re.IGNORECASE).strip()
-        seo_title = f"{base[:86].rstrip()} #Shorts"
+    yt_title = str(parsed.get("youtube_title") or f"{topic} — {year} #shorts").strip()
+    if "#shorts" not in yt_title.lower():
+        yt_title = f"{yt_title[:90]} #shorts".strip()
+    yt_title = yt_title[:100]
 
-    description = str(
-        payload.get("description") or f"{case_name}\n\n#Shorts #TheRedactedFiles"
+    yt_desc = str(
+        parsed.get("youtube_description")
+        or f"{topic} ({year}). Investigative breakdown from The Redacted Files. #shorts #darkhistory #mystery"
     ).strip()
-    if "#shorts" not in description.lower():
-        description = f"{description}\n\n#Shorts #TheRedactedFiles"
 
-    raw_tags = payload.get("tags") or [
-        "the redacted files",
-        "dark history",
-        "unsolved mystery",
-        "geopolitics",
-        "shorts",
-    ]
-    tags: list[str] = []
-    total_tag_chars = 0
-    for t in raw_tags:
-        clean_t = re.sub(r"^#", "", str(t).strip())
-        if clean_t and clean_t.lower() not in {x.lower() for x in tags}:
-            if total_tag_chars + len(clean_t) + 1 <= 460:
-                tags.append(clean_t)
-                total_tag_chars += len(clean_t) + 1
+    tags = parsed.get("tags")
+    if not isinstance(tags, list) or not tags:
+        tags = ["the redacted files", "dark history", "mystery", "geopolitics", "shorts"]
+    clean_tags = [str(t).strip()[:30] for t in tags if str(t).strip()][:15]
 
-    cover_idx = int(payload.get("coverLineIndex") or 0)
-    cover_idx = max(0, min(len(normalized_lines) - 1, cover_idx))
+    cover_idx = parsed.get("coverLineIndex", 0)
+    try:
+        cover_idx = max(0, min(len(norm_lines) - 1, int(cover_idx)))
+    except (TypeError, ValueError):
+        cover_idx = 0
 
-    case_num = sr_no.zfill(3) if sr_no.isdigit() else "001"
     return {
-        "sr_no": sr_no,
-        "case_id": str(payload.get("case_id") or f"TRF-{case_num}"),
-        "year": row_info.get("year", ""),
+        "case_id": case_id,
+        "sr_no": row_info["sr_no"],
+        "row_number": row_info["row_number"],
+        "topic": topic,
         "category": category,
-        "topic": case_name,
-        "seoTitle": seo_title,
-        "description": description,
-        "tags": tags,
+        "year": year,
         "coverLineIndex": cover_idx,
-        "word_count": word_count,
-        "lines": normalized_lines,
-        "shots": normalized_shots,
+        "youtube_title": yt_title,
+        "youtube_description": yt_desc,
+        "tags": clean_tags,
+        "word_count": total_words,
+        "lines": norm_lines,
+        "shots": norm_shots,
     }
 
 
-def generate_script_with_gemini(
-    row_info: dict[str, Any],
-    pacing_feedback: str = "",
-) -> dict[str, Any]:
+def generate_script_with_gemini(row_info: dict[str, Any]) -> dict[str, Any]:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
-        raise RuntimeError("Missing GEMINI_API_KEY secret/env var")
+        raise RuntimeError("Missing GEMINI_API_KEY environment variable.")
 
-    env_models = os.getenv("GEMINI_MODELS", "").strip()
-    models = (
-        [m.strip() for m in env_models.split(",") if m.strip()]
-        if env_models
-        else list(DEFAULT_GEMINI_MODELS)
-    )
+    env_models = [m.strip() for m in (os.getenv("GEMINI_MODELS") or "").split(",") if m.strip()]
+    models = env_models or DEFAULT_GEMINI_MODELS
 
     client = genai.Client(api_key=api_key)
-    prompt = build_gemini_prompt(row_info, pacing_feedback=pacing_feedback)
+    prompt = build_gemini_prompt(row_info)
 
     errors: list[str] = []
     for model_name in models:
@@ -619,90 +570,37 @@ def generate_script_with_gemini(
                 )
                 return validated
             except Exception as exc:  # noqa: BLE001
-                err_msg = f"{model_name} attempt {attempt}: {exc}"
+                err_str = str(exc)
+                err_msg = f"{model_name} attempt {attempt}: {err_str}"
                 errors.append(err_msg)
                 print(f"[gemini] Warning: {err_msg}", file=sys.stderr)
+                if "404" in err_str or "NOT_FOUND" in err_str:
+                    break
                 time.sleep(2 * attempt)
 
-    raise RuntimeError("All Gemini fallback models failed:\n" + "\n".join(errors))
-
-
-def build_offline_mock_script(row_info: dict[str, Any]) -> dict[str, Any]:
-    case_name = row_info["case_name"]
-    year = row_info.get("year") or "1962"
-    sr_no = str(row_info.get("sr_no") or "1")
-    lines = [
-        f"That secret vault order regarding {case_name} never truly vanished.",
-        f"In {year}, seventeen stamped dispatches disappeared from a defense vault.",
-        "At midnight, every northern radar station went dark simultaneously.",
-        "Operators logged an encrypted signal pulsing for eleven minutes.",
-        "An unmarked aircraft launched under false clearance over open sea.",
-        "Its pilot sent zero distress calls before vanishing off radar.",
-        "Official briefings blamed a routine weather balloon test.",
-        "Yet secret memos placed armed recovery teams onsite within hours.",
-        "Forty-two witness pages were sealed under emergency orders.",
-        "Years later, a cryptographer traced that frequency to covert broadcasts.",
-        "Sonar scans uncovered strange rings beneath the ocean trench.",
-        "Before scientists arrived, the corridor became restricted airspace.",
-        "No surviving ledger names the crew or recovered cargo.",
-        "Every clue still circles back to one chilling truth.",
-        "And that explains why someone buried...",
-    ]
-    presets = [
-        "dossierOpen", "dossierOpen", "warRoomBrief", "warRoomBrief",
-        "mapStrike", "mapStrike", "evidenceSplit", "evidenceSplit",
-        "timelineShift", "timelineShift", "mapStrike", "evidenceSplit",
-        "dossierOpen", "warRoomBrief", "verdictStamp",
-    ]
-    shots = [
-        {
-            "lineIndex": i,
-            "preset": preset,
-            "stamp": "DECLASSIFIED" if preset == "verdictStamp" else "CLASSIFIED",
-            "tag": f"FILE // {i + 1:02d}",
-            "headline": case_name.upper()[:38],
-            "subline": f"{row_info.get('category_region', 'ARCHIVE')} // {year}",
-            "data": {},
-        }
-        for i, preset in enumerate(presets)
-    ]
-
-    return validate_and_normalize_script(
-        {
-            "case_id": f"TRF-{sr_no.zfill(3) if sr_no.isdigit() else '001'}",
-            "seoTitle": f"{case_name}: The Declassified Dossier #Shorts",
-            "description": f"Declassified intelligence briefing on {case_name}.\n\n#Shorts #TheRedactedFiles",
-            "tags": ["the redacted files", "dark history", "unsolved mystery", "geopolitics", "shorts"],
-            "coverLineIndex": 0,
-            "lines": lines,
-            "shots": shots,
-        },
-        row_info=row_info,
-    )
+    print("[gemini] All Gemini models unavailable; using deterministic fallback script.", file=sys.stderr)
+    fb = build_fallback_script(row_info)
+    fb["gemini_model"] = "fallback-deterministic"
+    return fb
 
 
 def run_subprocess(cmd: list[str], desc: str) -> None:
-    print(f"[exec] Running {desc}...")
+    print(f"[run] {' '.join(cmd)}")
     proc = subprocess.run(cmd, cwd=str(ROOT_DIR), check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"{desc} failed with exit code {proc.returncode}")
 
 
-def upload_video_to_youtube(
-    yt: Any,
-    video_path: Path,
-    script_data: dict[str, Any],
-    privacy_status: str,
-) -> str:
-    category_id = os.getenv("YT_CATEGORY_ID", "27")
+def upload_short_to_youtube(youtube_svc, script_data: dict[str, Any], privacy_status: str) -> str:
+    if not SHORT_MP4_PATH.exists():
+        raise FileNotFoundError(f"Rendered video missing: {SHORT_MP4_PATH}")
+
     body = {
         "snippet": {
-            "title": script_data["seoTitle"],
-            "description": script_data["description"],
-            "tags": script_data["tags"],
-            "categoryId": category_id,
-            "defaultLanguage": "en",
-            "defaultAudioLanguage": "en",
+            "title": script_data["youtube_title"],
+            "description": script_data["youtube_description"],
+            "tags": script_data.get("tags") or ["shorts", "dark history", "mystery"],
+            "categoryId": "27",
         },
         "status": {
             "privacyStatus": privacy_status,
@@ -710,259 +608,133 @@ def upload_video_to_youtube(
         },
     }
 
-    media = MediaFileUpload(
-        str(video_path),
-        mimetype="video/mp4",
-        chunksize=8 * 1024 * 1024,
-        resumable=True,
-    )
-    try:
-        request = yt.videos().insert(part="snippet,status", body=body, media_body=media)
-        response = None
-        retry_count = 0
-        while response is None:
-            try:
-                status, response = request.next_chunk()
-                if status:
-                    print(f"[youtube] Upload progress: {int(status.progress() * 100)}%")
-            except HttpError as err:
-                if err.resp and err.resp.status in {500, 502, 503, 504} and retry_count < 4:
-                    retry_count += 1
-                    wait_s = 5 * (2 ** (retry_count - 1))
-                    print(f"[youtube] Transient HTTP {err.resp.status}; retrying in {wait_s}s...")
-                    time.sleep(wait_s)
-                    continue
-                raise
-    finally:
-        if getattr(media, "_fd", None):
-            media._fd.close()
+    media = MediaFileUpload(str(SHORT_MP4_PATH), mimetype="video/mp4", resumable=True)
+    request = youtube_svc.videos().insert(part="snippet,status", body=body, media_body=media)
+
+    response = None
+    while response is None:
+        _, response = request.next_chunk()
 
     video_id = response.get("id")
     if not video_id:
-        raise RuntimeError(f"YouTube upload returned no video id: {response}")
-    print(f"[youtube] Uploaded: [https://www.youtube.com/shorts/](https://www.youtube.com/shorts/){video_id} (privacy={privacy_status})")
-    return video_id
+        raise RuntimeError(f"YouTube upload succeeded without returning video id: {response}")
 
-
-def upload_thumbnail_with_retries(
-    yt: Any,
-    video_id: str,
-    thumb_path: Path,
-    max_retries: int = 4,
-) -> bool:
-    """Upload custom cover thumbnail with up to 4 retries (5 total attempts)."""
-    if not thumb_path.exists():
-        print(f"[youtube] Warning: thumbnail missing at {thumb_path}; skipping.", file=sys.stderr)
-        return False
-
-    total_attempts = 1 + max_retries
-    for attempt in range(1, total_attempts + 1):
-        media = MediaFileUpload(str(thumb_path), mimetype="image/jpeg")
+    if THUMB_JPG_PATH.exists():
         try:
-            yt.thumbnails().set(videoId=video_id, media_body=media).execute()
-            print(f"[youtube] Thumbnail uploaded on attempt {attempt}/{total_attempts}.")
-            return True
-        except HttpError as err:
-            status_code = err.resp.status if err.resp else None
-            if status_code == 403:
-                print(
-                    "[youtube] Warning: channel lacks custom thumbnail permission (HTTP 403); video remains uploaded.",
-                    file=sys.stderr,
-                )
-                return False
-            if attempt < total_attempts:
-                wait_s = 5 * (2 ** (attempt - 1))
-                print(
-                    f"[youtube] Thumbnail attempt {attempt}/{total_attempts} failed (HTTP {status_code}); retrying in {wait_s}s...",
-                    file=sys.stderr,
-                )
-                time.sleep(wait_s)
-            else:
-                print(f"[youtube] Thumbnail failed after {max_retries} retries: {err}", file=sys.stderr)
+            thumb_media = MediaFileUpload(str(THUMB_JPG_PATH), mimetype="image/jpeg", resumable=False)
+            youtube_svc.thumbnails().set(videoId=video_id, media_body=thumb_media).execute()
+            print(f"[youtube] Uploaded custom thumbnail for video {video_id}")
         except Exception as exc:  # noqa: BLE001
-            if attempt < total_attempts:
-                wait_s = 5 * (2 ** (attempt - 1))
-                print(
-                    f"[youtube] Thumbnail attempt {attempt}/{total_attempts} failed ({exc}); retrying in {wait_s}s...",
-                    file=sys.stderr,
-                )
-                time.sleep(wait_s)
-            else:
-                print(f"[youtube] Thumbnail failed after {max_retries} retries: {exc}", file=sys.stderr)
-        finally:
-            if getattr(media, "_fd", None):
-                media._fd.close()
-    return False
+            print(f"[youtube] Warning: custom thumbnail set failed ({exc}); Short is still uploaded.", file=sys.stderr)
+
+    return str(video_id)
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Orchestrate The Redacted Files Shorts pipeline.")
-    parser.add_argument("--sr-no", default=os.getenv("SR_NO", ""), help="Specific Sr. No. row override")
-    parser.add_argument(
-        "--privacy-status",
-        default=os.getenv("PRIVACY_STATUS", "public"),
-        choices=["public", "unlisted", "private"],
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        default=parse_bool(os.getenv("DRY_RUN"), False),
-    )
-    parser.add_argument("--scheduled", action="store_true", help="Treat run as scheduled cron execution")
-    parser.add_argument("--topic", default="", help="Local Case Name override (bypasses Google Sheet)")
-    parser.add_argument("--category", default="Dark History & Geopolitics")
-    parser.add_argument("--year", default="1962")
-    parser.add_argument("--mock-script", action="store_true", help="Offline mock script (skip Gemini)")
-    parser.add_argument("--synthetic-audio", action="store_true", help="Pass --synthetic to voice.py")
-    return parser.parse_args()
-
-
-def main() -> int:
-    load_dotenv(ROOT_DIR / ".env")
-    args = parse_args()
-
+def clean_working_artifacts() -> None:
+    for p in (DATA_DIR, AUDIO_DIR, OUTPUT_DIR):
+        if p.exists():
+            shutil.rmtree(p, ignore_errors=True)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    is_scheduled = args.scheduled or (os.getenv("GITHUB_EVENT_NAME") == "schedule")
-    max_shorts_per_day = int(os.getenv("MAX_SHORTS_PER_DAY", "2"))
-    dry_run = bool(args.dry_run)
 
-    registry = load_published_registry()
-    yt = None
+def main() -> int:
+    dry_run = env_bool("DRY_RUN", default=False)
+    sr_no_override = (os.getenv("SR_NO") or "").strip()
+    privacy_status = (os.getenv("PRIVACY_STATUS") or "public").strip().lower()
+    if privacy_status not in {"public", "unlisted", "private"}:
+        privacy_status = "public"
 
-    if not dry_run:
-        yt = build_youtube_client()
-        uploaded_today = count_uploaded_today_ist(yt)
-        print(f"[quota] Uploaded today (IST): {uploaded_today}/{max_shorts_per_day}")
-        if is_scheduled and uploaded_today >= max_shorts_per_day:
-            print(
-                f"[quota] Daily cap reached ({uploaded_today} >= {max_shorts_per_day}) on scheduled run. Exiting cleanly."
-            )
-            return 0
+    max_per_day = parse_max_shorts_per_day()
+    now_ist = datetime.now(IST)
+    today_ist_str = now_ist.strftime("%Y-%m-%d")
 
-    sheets = None
-    sheet_id = os.getenv("SHORTS_SHEET_ID", "").strip()
-    col_map: dict[str, int] = {}
-
-    if args.topic:
-        row_info = {
-            "row_number": 0,
-            "sr_no": args.sr_no or "1",
-            "case_name": args.topic.strip(),
-            "year": args.year,
-            "category_region": args.category,
-            "core_mystery": "",
-            "key_twist": "",
-            "video_hook": "",
-            "status": "Pending",
-        }
-    else:
-        if not sheet_id:
-            raise RuntimeError("Missing SHORTS_SHEET_ID secret/env var")
-        sheets = build_sheets_client()
-        row_info, col_map = fetch_target_row(sheets, sheet_id, registry, requested_sr_no=args.sr_no)
-        if not row_info:
-            print(f"[sheet] No Pending rows available in '{SHEET_TAB_NAME}'. Exiting cleanly.")
-            return 0
+    published_entries = load_published_log()
+    uploaded_today = count_uploaded_today_ist(published_entries, today_ist_str)
 
     print(
-        f"[orchestrate] Sr. No.={row_info['sr_no']} | Case='{row_info['case_name']}' | "
-        f"dry_run={dry_run} | privacy={args.privacy_status}"
+        f"[orchestrate] IST={now_ist.strftime('%Y-%m-%d %H:%M:%S %Z')} | "
+        f"dry_run={dry_run} | privacy={privacy_status} | "
+        f"uploaded_today={uploaded_today}/{max_per_day} | sr_no_override={sr_no_override or 'NONE'}"
     )
 
-    script_path = DATA_DIR / "script.json"
-    lines_path = DATA_DIR / "lines.json"
-    mix_path = AUDIO_DIR / "mix.m4a"
-    video_path = OUTPUT_DIR / "short.mp4"
-    thumb_path = OUTPUT_DIR / "thumbnail.jpg"
+    if not dry_run and not sr_no_override and uploaded_today >= max_per_day:
+        print(f"[orchestrate] Daily cap reached ({uploaded_today}/{max_per_day} for {today_ist_str} IST). Skipping.")
+        return 0
 
-    if args.mock_script:
-        script_data = build_offline_mock_script(row_info)
-    else:
-        script_data = generate_script_with_gemini(row_info)
+    sheet_id = os.getenv("SHORTS_SHEET_ID", "").strip()
+    if not sheet_id:
+        raise RuntimeError("Missing SHORTS_SHEET_ID environment variable.")
 
-    script_path.write_text(json.dumps(script_data, indent=2, ensure_ascii=False), encoding="utf-8")
+    clean_working_artifacts()
 
-    voice_cmd = [
-        sys.executable,
-        str(ROOT_DIR / "voice.py"),
-        "--script", str(script_path),
-        "--lines-out", str(lines_path),
-        "--mix-out", str(mix_path),
-    ]
-    if args.synthetic_audio:
-        voice_cmd.append("--synthetic")
-    run_subprocess(voice_cmd, "voice synthesis & low-pass tension bed mix")
+    sheets_svc = get_sheets_service()
+    row_info = fetch_target_topic_row(sheets_svc, sheet_id, sr_no_override)
+    print(
+        f"[orchestrate] Selected Row #{row_info['row_number']} "
+        f"(SR_NO={row_info['sr_no']}): {row_info['topic']}"
+    )
 
-    lines_meta = json.loads(lines_path.read_text(encoding="utf-8"))
-    duration = float(lines_meta.get("total_duration", 0))
+    script_data = generate_script_with_gemini(row_info)
+    SCRIPT_PATH.write_text(
+        json.dumps(script_data, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
 
-    if not args.mock_script and not args.synthetic_audio and (duration < 42.0 or duration > 57.0):
-        direction = "longer (~122 words)" if duration < 42.0 else "tighter (~108 words)"
-        feedback = (
-            f"Previous draft ran {duration:.1f}s. Adjust {direction} across 14-16 short lines to land in 46-54s."
+    asyncio.run(
+        build_voice_and_timings(
+            script_path=SCRIPT_PATH,
+            lines_out_path=LINES_PATH,
+            mix_out_path=MIX_PATH,
         )
-        print(f"[orchestrate] {feedback}")
-        script_data = generate_script_with_gemini(row_info, pacing_feedback=feedback)
-        script_path.write_text(json.dumps(script_data, indent=2, ensure_ascii=False), encoding="utf-8")
-        run_subprocess(voice_cmd, "voice synthesis & mix (pacing pass)")
+    )
 
     run_subprocess(
         [
             "node",
             str(ROOT_DIR / "render.mjs"),
-            "--script", str(script_path),
-            "--lines", str(lines_path),
-            "--audio", str(mix_path),
-            "--out", str(video_path),
-            "--thumb", str(thumb_path),
+            "--script",
+            str(SCRIPT_PATH),
+            "--lines",
+            str(LINES_PATH),
+            "--audio",
+            str(MIX_PATH),
+            "--out",
+            str(SHORT_MP4_PATH),
+            "--thumb",
+            str(THUMB_JPG_PATH),
         ],
         "Dark-Anime 2D Canvas compositor & FFmpeg encode",
     )
 
     if dry_run:
-        print(f"[orchestrate] Dry run finished. Video: {video_path} | Cover: {thumb_path}")
+        print("[orchestrate] DRY_RUN=true -> skipping YouTube upload, Sheet update, and published.json append.")
         return 0
 
-    assert yt is not None
-    video_id = upload_video_to_youtube(yt, video_path, script_data, args.privacy_status)
-    video_url = f"[https://www.youtube.com/shorts/](https://www.youtube.com/shorts/){video_id}"
-    thumb_ok = upload_thumbnail_with_retries(yt, video_id, thumb_path, max_retries=4)
+    youtube_svc = get_youtube_service()
+    video_id = upload_short_to_youtube(youtube_svc, script_data, privacy_status=privacy_status)
+    published_at_ist = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+    watch_url = f"[https://www.youtube.com/shorts/](https://www.youtube.com/shorts/){video_id}"
+    print(f"[orchestrate] Uploaded Short: {watch_url} at {published_at_ist}")
 
-    if args.privacy_status != "private":
-        now_ist_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
-        if sheets is not None and row_info.get("row_number", 0) > 0:
-            mark_sheet_row_published(
-                sheets=sheets,
-                sheet_id=sheet_id,
-                row_info=row_info,
-                col_map=col_map,
-                video_id=video_id,
-                video_url=video_url,
-                published_at_ist=now_ist_str,
-            )
-            print(f"[sheet] Updated row {row_info['row_number']} Status -> Published.")
-
-        registry["items"].append({
+    if privacy_status != "private":
+        update_sheet_published(sheets_svc, row_info, video_id=video_id, published_at_ist=published_at_ist)
+        published_entries.append({
             "sr_no": row_info["sr_no"],
-            "case_name": row_info["case_name"],
-            "year": row_info.get("year", ""),
-            "category_region": row_info.get("category_region", ""),
-            "case_id": script_data["case_id"],
+            "row_number": row_info["row_number"],
+            "topic": script_data["topic"],
             "video_id": video_id,
-            "url": video_url,
-            "seoTitle": script_data["seoTitle"],
-            "privacy_status": args.privacy_status,
-            "thumbnail_uploaded": thumb_ok,
-            "published_at_ist": now_ist_str,
-            "published_at_utc": datetime.now(timezone.utc).isoformat(),
+            "url": watch_url,
+            "privacy_status": privacy_status,
+            "published_at_ist": published_at_ist,
+            "published_at_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "dry_run": False,
         })
-        save_published_registry(registry)
-        print(f"[orchestrate] Updated {PUBLISHED_PATH} and finished.")
+        save_published_log(published_entries)
+        print("[orchestrate] Updated Google Sheet and published.json.")
     else:
-        print("[orchestrate] Privacy is 'private'; skipped Sheet Status update & published.json.")
+        print("[orchestrate] privacy_status=private -> uploaded to YouTube without marking Sheet/published.json as final public publish.")
 
     return 0
 
