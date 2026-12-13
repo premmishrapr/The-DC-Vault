@@ -43,6 +43,8 @@ env:
   MAX_SHORTS_PER_DAY: '2'
   WORKERS: '2'
   PYTHONUNBUFFERED: '1'
+  DEBIAN_FRONTEND: 'noninteractive'
+  NEEDRESTART_MODE: 'a'
   PUPPETEER_SKIP_DOWNLOAD: 'true'
   CHROME_PATH: '/usr/bin/google-chrome'
   PUPPETEER_EXECUTABLE_PATH: '/usr/bin/google-chrome'
@@ -77,8 +79,13 @@ jobs:
 
       - name: Install FFmpeg, Xvfb, Google Chrome & Fonts
         run: |
+          set -e
+          export DEBIAN_FRONTEND=noninteractive
+          export NEEDRESTART_MODE=a
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
+          if ! sudo -E apt-get install -y --no-install-recommends \
+            -o Dpkg::Options::="--force-confdef" \
+            -o Dpkg::Options::="--force-confold" \
             xvfb \
             ffmpeg \
             wget \
@@ -86,9 +93,30 @@ jobs:
             fonts-liberation \
             fonts-dejavu-core \
             fonts-noto-core \
-            fonts-freefont-ttf
-          wget -q [https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb](https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb) -O /tmp/google-chrome.deb
-          sudo apt-get install -y --no-install-recommends /tmp/google-chrome.deb
+            fonts-freefont-ttf; then
+            echo "[apt] Retrying after dpkg repair..."
+            sudo -E dpkg --configure -a || true
+            sudo -E apt-get install -f -y --no-install-recommends \
+              -o Dpkg::Options::="--force-confdef" \
+              -o Dpkg::Options::="--force-confold"
+            sudo -E apt-get install -y --no-install-recommends \
+              -o Dpkg::Options::="--force-confdef" \
+              -o Dpkg::Options::="--force-confold" \
+              xvfb \
+              ffmpeg \
+              wget \
+              ca-certificates \
+              fonts-liberation \
+              fonts-dejavu-core \
+              fonts-noto-core \
+              fonts-freefont-ttf
+          fi
+
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/google-chrome.deb
+          sudo -E apt-get install -y --no-install-recommends \
+            -o Dpkg::Options::="--force-confdef" \
+            -o Dpkg::Options::="--force-confold" \
+            /tmp/google-chrome.deb
           rm -f /tmp/google-chrome.deb
           google-chrome --version
           ffmpeg -version | head -n 2
