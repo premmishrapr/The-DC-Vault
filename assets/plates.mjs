@@ -1,8 +1,8 @@
 // Path: assets/plates.mjs
 /**
- * Hybrid Case-File & Visual Plate resolver + SVG fallback generator for The Redacted Files.
+ * Rich, detailed Case-File, Maritime & Archive scene plates for The Redacted Files.
  * 1) Checks repo/assets/scenes/ for custom scene images (.png, .jpg, .jpeg, .webp)
- * 2) Falls back to cached procedural SVG plates in cache/plates/ if no custom image exists.
+ * 2) Falls back to detailed cached procedural SVG scenes in cache/plates/.
  */
 
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 export const PLATE_WIDTH = 1200;
 export const PLATE_HEIGHT = 2100;
 
-const CACHE_VERSION = 'v5-archive-masterpiece';
+const CACHE_VERSION = 'v6-rich-scenes';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CUSTOM_SCENES_DIR = path.resolve(__dirname, 'scenes');
@@ -21,130 +21,190 @@ const IMAGE_EXT_PRIORITY = ['.png', '.webp', '.jpg', '.jpeg'];
 function commonDefs() {
   return `
   <defs>
-    <linearGradient id="archiveSlate" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0b172a"/>
-      <stop offset="52%" stop-color="#13263f"/>
-      <stop offset="100%" stop-color="#091322"/>
+    <linearGradient id="nightSkyGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#071324"/>
+      <stop offset="48%" stop-color="#102847"/>
+      <stop offset="100%" stop-color="#193a5e"/>
     </linearGradient>
-    <linearGradient id="parchmentSheet" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#f8f4e8"/>
-      <stop offset="60%" stop-color="#efe7d2"/>
-      <stop offset="100%" stop-color="#e3d7ba"/>
+    <linearGradient id="oceanGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0d2b45"/>
+      <stop offset="45%" stop-color="#133d5c"/>
+      <stop offset="100%" stop-color="#081b2e"/>
     </linearGradient>
-    <linearGradient id="mapOcean" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0e2942"/>
-      <stop offset="55%" stop-color="#163b5c"/>
-      <stop offset="100%" stop-color="#0b2036"/>
+    <linearGradient id="sailLight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fffbeb"/>
+      <stop offset="65%" stop-color="#f3e8c8"/>
+      <stop offset="100%" stop-color="#d6c396"/>
     </linearGradient>
-    <radialGradient id="amberBeacon" cx="50%" cy="38%" r="58%">
-      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.34"/>
-      <stop offset="60%" stop-color="#d97706" stop-opacity="0.11"/>
-      <stop offset="100%" stop-color="#0b172a" stop-opacity="0"/>
+    <linearGradient id="hullWood" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5c3317"/>
+      <stop offset="60%" stop-color="#3b1f0d"/>
+      <stop offset="100%" stop-color="#211006"/>
+    </linearGradient>
+    <linearGradient id="deskLeather" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#291d15"/>
+      <stop offset="55%" stop-color="#1c140e"/>
+      <stop offset="100%" stop-color="#110c08"/>
+    </linearGradient>
+    <linearGradient id="paperDoc" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fdfbf2"/>
+      <stop offset="65%" stop-color="#f3ead2"/>
+      <stop offset="100%" stop-color="#e3d3ae"/>
+    </linearGradient>
+    <radialGradient id="moonGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fef9c3" stop-opacity="0.95"/>
+      <stop offset="35%" stop-color="#fde047" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="cyanSignal" cx="50%" cy="40%" r="58%">
-      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.32"/>
-      <stop offset="60%" stop-color="#0284c7" stop-opacity="0.10"/>
-      <stop offset="100%" stop-color="#0b172a" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="emeraldClearance" cx="50%" cy="42%" r="56%">
-      <stop offset="0%" stop-color="#34d399" stop-opacity="0.28"/>
-      <stop offset="65%" stop-color="#059669" stop-opacity="0.09"/>
-      <stop offset="100%" stop-color="#0b172a" stop-opacity="0"/>
+    <radialGradient id="amberLamp" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.42"/>
+      <stop offset="55%" stop-color="#d97706" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#091220" stop-opacity="0"/>
     </radialGradient>
   </defs>`;
+}
+
+function drawWaves(baseY = 980) {
+  let out = '';
+  const waveColors = ['#18496e', '#123857', '#0d2a42', '#091e30', '#061524'];
+  for (let i = 0; i < waveColors.length; i += 1) {
+    const wy = baseY + i * 95;
+    out += `<path d="M-40 ${wy} Q180 ${wy - 28} 380 ${wy + 6} T780 ${wy - 12} T1240 ${wy + 10} L1240 1650 L-40 1650 Z" fill="${waveColors[i]}"/>`;
+    out += `<path d="M40 ${wy - 4} Q230 ${wy - 26} 420 ${wy - 2} M660 ${wy - 14} Q880 ${wy - 34} 1120 ${wy - 6}" fill="none" stroke="#bae6fd" stroke-opacity="${(0.32 - i * 0.05).toFixed(2)}" stroke-width="3" stroke-linecap="round"/>`;
+  }
+  return out;
+}
+
+function drawBrigantineShip(cx = 620, cy = 965, scale = 1.0) {
+  return `
+  <g transform="translate(${cx}, ${cy}) scale(${scale}) rotate(-3)">
+    <ellipse cx="0" cy="48" rx="285" ry="26" fill="#04101c" opacity="0.65"/>
+    <path d="M-240 10 L235 10 L192 64 L-185 64 Z" fill="url(#hullWood)" stroke="#0f0905" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M-228 24 L222 24" stroke="#f59e0b" stroke-width="5"/>
+    <line x1="-232" y1="36" x2="212" y2="36" stroke="#fde68a" stroke-width="2" stroke-dasharray="10 8" opacity="0.7"/>
+    <line x1="-75" y1="10" x2="-75" y2="-285" stroke="#2c1608" stroke-width="8"/>
+    <line x1="65" y1="10" x2="65" y2="-245" stroke="#2c1608" stroke-width="7"/>
+    <line x1="225" y1="10" x2="325" y2="-58" stroke="#2c1608" stroke-width="7"/>
+    <path d="M-155 -235 Q-75 -258 5 -235 Q-12 -150 -155 -135 Z" fill="url(#sailLight)" stroke="#a89268" stroke-width="3"/>
+    <path d="M-175 -118 Q-75 -145 25 -118 Q5 -22 -175 -5 Z" fill="url(#sailLight)" stroke="#a89268" stroke-width="3"/>
+    <path d="M-10 -205 Q65 -226 140 -205 Q125 -125 -10 -112 Z" fill="url(#sailLight)" stroke="#a89268" stroke-width="3"/>
+    <path d="M-20 -95 Q65 -118 150 -95 Q132 -14 -20 4 Z" fill="url(#sailLight)" stroke="#a89268" stroke-width="3"/>
+    <path d="M75 -210 L295 -48 L75 -22 Z" fill="#fef3c7" fill-opacity="0.82" stroke="#cbd5e1" stroke-width="2.5"/>
+    <path d="M-75 -285 L-15 -272 L-75 -256 Z" fill="#ef4444"/>
+  </g>`;
 }
 
 function buildDossierDeskSvg() {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${PLATE_WIDTH}" height="${PLATE_HEIGHT}" viewBox="0 0 ${PLATE_WIDTH} ${PLATE_HEIGHT}">
     ${commonDefs()}
-    <rect width="1200" height="2100" fill="url(#archiveSlate)"/>
-    <circle cx="600" cy="760" r="640" fill="url(#amberBeacon)"/>
-    <rect x="92" y="290" width="1016" height="860" rx="14" fill="url(#parchmentSheet)" stroke="#94a3b8" stroke-width="4" transform="rotate(-1.5 600 720)"/>
-    <line x1="170" y1="430" x2="960" y2="430" stroke="#475569" stroke-width="5"/>
-    <line x1="170" y1="485" x2="780" y2="485" stroke="#64748b" stroke-width="4" stroke-dasharray="14 10"/>
-    <rect x="170" y="545" width="380" height="250" rx="8" fill="#dbeafe" stroke="#1e3a8a" stroke-width="3"/>
-    <rect x="595" y="545" width="420" height="110" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="3"/>
-    <rect x="595" y="685" width="420" height="110" rx="8" fill="#e2e8f0" stroke="#334155" stroke-width="3"/>
-    <rect x="170" y="845" width="845" height="220" rx="8" fill="#ffffff" fill-opacity="0.72" stroke="#94a3b8" stroke-width="2.5"/>
-    <line x1="215" y1="905" x2="965" y2="905" stroke="#94a3b8" stroke-width="4"/>
-    <line x1="215" y1="955" x2="910" y2="955" stroke="#94a3b8" stroke-width="4"/>
-    <line x1="215" y1="1005" x2="840" y2="1005" stroke="#94a3b8" stroke-width="4"/>
+    <rect width="1200" height="2100" fill="url(#deskLeather)"/>
+    <circle cx="600" cy="760" r="680" fill="url(#amberLamp)"/>
+    <rect x="120" y="340" width="760" height="860" rx="10" fill="url(#paperDoc)" stroke="#b8a682" stroke-width="4" transform="rotate(-3 500 770)"/>
+    <rect x="270" y="390" width="780" height="840" rx="10" fill="url(#paperDoc)" stroke="#c2b08d" stroke-width="4" transform="rotate(2.5 660 810)"/>
+    <rect x="350" y="470" width="250" height="195" rx="6" fill="#1e293b" stroke="#475569" stroke-width="5"/>
+    <circle cx="475" cy="545" r="34" fill="#fde68a"/>
+    <path d="M405 645 Q475 585 545 645 Z" fill="#64748b"/>
+    <line x1="635" y1="490" x2="965" y2="490" stroke="#334155" stroke-width="7"/>
+    <line x1="635" y1="530" x2="920" y2="530" stroke="#64748b" stroke-width="5"/>
+    <line x1="635" y1="570" x2="870" y2="570" stroke="#64748b" stroke-width="5"/>
+    <line x1="355" y1="720" x2="965" y2="720" stroke="#475569" stroke-width="5"/>
+    <line x1="355" y1="765" x2="940" y2="765" stroke="#64748b" stroke-width="4.5"/>
+    <line x1="355" y1="810" x2="890" y2="810" stroke="#64748b" stroke-width="4.5"/>
+    <line x1="355" y1="855" x2="950" y2="855" stroke="#64748b" stroke-width="4.5"/>
+    <line x1="355" y1="900" x2="810" y2="900" stroke="#64748b" stroke-width="4.5"/>
+    <circle cx="885" cy="1030" r="68" fill="#b91c1c" stroke="#7f1d1d" stroke-width="5"/>
+    <circle cx="885" cy="1030" r="50" fill="none" stroke="#fca5a5" stroke-width="3" stroke-dasharray="8 6"/>
+    <g transform="translate(205, 995)">
+      <circle cx="0" cy="0" r="92" fill="#e2e8f0" stroke="#94a3b8" stroke-width="10"/>
+      <circle cx="0" cy="0" r="74" fill="#0f172a" stroke="#f59e0b" stroke-width="3"/>
+      <polygon points="0,-58 14,0 0,14 -14,0" fill="#ef4444"/>
+      <polygon points="0,58 14,0 0,-14 -14,0" fill="#f8fafc"/>
+      <circle cx="0" cy="0" r="9" fill="#fbbf24"/>
+    </g>
   </svg>`;
 }
 
 function buildWarRoomBriefSvg() {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${PLATE_WIDTH}" height="${PLATE_HEIGHT}" viewBox="0 0 ${PLATE_WIDTH} ${PLATE_HEIGHT}">
     ${commonDefs()}
-    <rect width="1200" height="2100" fill="url(#archiveSlate)"/>
-    <circle cx="600" cy="740" r="650" fill="url(#cyanSignal)"/>
-    <g stroke="#38bdf8" stroke-opacity="0.16" stroke-width="2">
-      <line x1="120" y1="320" x2="1080" y2="320"/>
-      <line x1="120" y1="520" x2="1080" y2="520"/>
-      <line x1="120" y1="720" x2="1080" y2="720"/>
-      <line x1="120" y1="920" x2="1080" y2="920"/>
-      <line x1="120" y1="1120" x2="1080" y2="1120"/>
-      <line x1="300" y1="260" x2="300" y2="1180"/>
-      <line x1="600" y1="260" x2="600" y2="1180"/>
-      <line x1="900" y1="260" x2="900" y2="1180"/>
+    <rect width="1200" height="2100" fill="url(#nightSkyGrad)"/>
+    <circle cx="860" cy="430" r="240" fill="url(#moonGlow)"/>
+    <circle cx="860" cy="430" r="78" fill="#fef9c3"/>
+    <g fill="#ffffff" opacity="0.75">
+      <circle cx="170" cy="340" r="2.5"/><circle cx="310" cy="295" r="2"/><circle cx="520" cy="360" r="3"/>
+      <circle cx="1040" cy="310" r="2.5"/><circle cx="240" cy="490" r="2"/><circle cx="650" cy="285" r="2.5"/>
     </g>
-    <rect x="105" y="330" width="465" height="360" rx="12" fill="#0f2942" stroke="#38bdf8" stroke-width="3"/>
-    <rect x="610" y="330" width="485" height="360" rx="12" fill="#132c46" stroke="#f59e0b" stroke-width="3"/>
-    <rect x="105" y="730" width="990" height="390" rx="12" fill="#0d2238" stroke="#38bdf8" stroke-width="3"/>
-    <circle cx="338" cy="510" r="115" fill="none" stroke="#38bdf8" stroke-width="3"/>
-    <circle cx="338" cy="510" r="62" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-dasharray="10 8"/>
+    ${drawWaves(910)}
+    ${drawBrigantineShip(610, 905, 1.04)}
   </svg>`;
 }
 
 function buildReconNightSvg() {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${PLATE_WIDTH}" height="${PLATE_HEIGHT}" viewBox="0 0 ${PLATE_WIDTH} ${PLATE_HEIGHT}">
     ${commonDefs()}
-    <rect width="1200" height="2100" fill="url(#mapOcean)"/>
-    <circle cx="620" cy="760" r="620" fill="url(#amberBeacon)"/>
-    <g stroke="#7dd3fc" stroke-opacity="0.16" stroke-width="2">
-      <path d="M80 380 Q420 340 760 400 T1120 370" fill="none"/>
-      <path d="M80 560 Q450 510 790 580 T1120 550" fill="none"/>
-      <path d="M80 740 Q420 790 760 720 T1120 760" fill="none"/>
-      <path d="M80 920 Q460 880 780 950 T1120 910" fill="none"/>
+    <rect width="1200" height="2100" fill="url(#oceanGrad)"/>
+    <circle cx="600" cy="740" r="640" fill="url(#amberLamp)"/>
+    <g stroke="#7dd3fc" stroke-opacity="0.15" stroke-width="2">
+      <line x1="0" y1="420" x2="1200" y2="420"/><line x1="0" y1="620" x2="1200" y2="620"/>
+      <line x1="0" y1="820" x2="1200" y2="820"/><line x1="0" y1="1020" x2="1200" y2="1020"/>
+      <line x1="300" y1="240" x2="300" y2="1220"/><line x1="600" y1="240" x2="600" y2="1220"/>
+      <line x1="900" y1="240" x2="900" y2="1220"/>
     </g>
-    <polygon points="150,430 430,360 540,540 460,790 210,740 120,570" fill="#1e3a5f" stroke="#38bdf8" stroke-width="3.5"/>
-    <polygon points="640,460 990,410 1070,640 920,880 690,820 600,630" fill="#1b3554" stroke="#f59e0b" stroke-width="3.5"/>
-    <path d="M310 560 C480 440, 690 500, 860 660" fill="none" stroke="#f59e0b" stroke-width="7" stroke-dasharray="18 10" stroke-linecap="round"/>
-    <circle cx="310" cy="560" r="18" fill="#38bdf8" stroke="#ffffff" stroke-width="4"/>
-    <circle cx="860" cy="660" r="22" fill="#f59e0b" stroke="#ffffff" stroke-width="4"/>
+    <path d="M80 460 Q210 380 340 440 Q430 510 390 650 Q310 760 170 720 Q70 640 80 460 Z" fill="#2c5e4f" stroke="#86efac" stroke-width="3"/>
+    <path d="M740 420 Q920 350 1080 450 Q1130 600 1020 770 Q860 820 750 690 Q700 550 740 420 Z" fill="#2c5e4f" stroke="#86efac" stroke-width="3"/>
+    <circle cx="560" cy="890" r="42" fill="#2c5e4f" stroke="#86efac" stroke-width="2.5"/>
+    <circle cx="635" cy="940" r="24" fill="#2c5e4f" stroke="#86efac" stroke-width="2.5"/>
+    <path d="M295 565 C470 430, 660 660, 855 585" fill="none" stroke="#fbbf24" stroke-width="8" stroke-dasharray="18 10" stroke-linecap="round"/>
+    <circle cx="295" cy="565" r="20" fill="#38bdf8" stroke="#ffffff" stroke-width="4"/>
+    <circle cx="855" cy="585" r="24" fill="#ef4444" stroke="#ffffff" stroke-width="4"/>
+    <g transform="translate(190, 965)">
+      <circle cx="0" cy="0" r="78" fill="#0f2942" stroke="#fbbf24" stroke-width="4"/>
+      <polygon points="0,-54 12,0 0,14 -12,0" fill="#ef4444"/>
+      <polygon points="0,54 12,0 0,-14 -12,0" fill="#f8fafc"/>
+      <circle cx="0" cy="0" r="8" fill="#fbbf24"/>
+    </g>
   </svg>`;
 }
 
 function buildArchiveCorridorSvg() {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${PLATE_WIDTH}" height="${PLATE_HEIGHT}" viewBox="0 0 ${PLATE_WIDTH} ${PLATE_HEIGHT}">
     ${commonDefs()}
-    <rect width="1200" height="2100" fill="url(#archiveSlate)"/>
-    <circle cx="600" cy="760" r="610" fill="url(#cyanSignal)"/>
-    <line x1="220" y1="340" x2="220" y2="1160" stroke="#38bdf8" stroke-width="6"/>
-    <line x1="220" y1="440" x2="980" y2="440" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="2"/>
-    <line x1="220" y1="680" x2="980" y2="680" stroke="#f59e0b" stroke-opacity="0.35" stroke-width="2"/>
-    <line x1="220" y1="920" x2="980" y2="920" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="2"/>
-    <circle cx="220" cy="440" r="16" fill="#38bdf8" stroke="#ffffff" stroke-width="3"/>
-    <rect x="275" y="385" width="705" height="115" rx="10" fill="#132a46" stroke="#38bdf8" stroke-width="2.5"/>
-    <circle cx="220" cy="680" r="18" fill="#f59e0b" stroke="#ffffff" stroke-width="3"/>
-    <rect x="275" y="625" width="705" height="115" rx="10" fill="#1b293b" stroke="#f59e0b" stroke-width="2.5"/>
-    <circle cx="220" cy="920" r="16" fill="#38bdf8" stroke="#ffffff" stroke-width="3"/>
-    <rect x="275" y="865" width="705" height="115" rx="10" fill="#132a46" stroke="#38bdf8" stroke-width="2.5"/>
+    <rect width="1200" height="2100" fill="url(#nightSkyGrad)"/>
+    <circle cx="600" cy="740" r="620" fill="url(#amberLamp)"/>
+    <line x1="210" y1="360" x2="210" y2="1120" stroke="#fbbf24" stroke-width="7"/>
+    <circle cx="210" cy="430" r="22" fill="#38bdf8" stroke="#ffffff" stroke-width="4"/>
+    <rect x="265" y="375" width="730" height="115" rx="12" fill="url(#paperDoc)" stroke="#d97706" stroke-width="3"/>
+    <line x1="305" y1="420" x2="620" y2="420" stroke="#1e293b" stroke-width="7"/>
+    <line x1="305" y1="455" x2="930" y2="455" stroke="#64748b" stroke-width="4.5"/>
+    <circle cx="210" cy="690" r="24" fill="#fbbf24" stroke="#ffffff" stroke-width="4"/>
+    <rect x="265" y="635" width="730" height="115" rx="12" fill="url(#paperDoc)" stroke="#0284c7" stroke-width="3"/>
+    <line x1="305" y1="680" x2="670" y2="680" stroke="#1e293b" stroke-width="7"/>
+    <line x1="305" y1="715" x2="945" y2="715" stroke="#64748b" stroke-width="4.5"/>
+    <circle cx="210" cy="950" r="22" fill="#ef4444" stroke="#ffffff" stroke-width="4"/>
+    <rect x="265" y="895" width="730" height="115" rx="12" fill="url(#paperDoc)" stroke="#b91c1c" stroke-width="3"/>
+    <line x1="305" y1="940" x2="640" y2="940" stroke="#1e293b" stroke-width="7"/>
+    <line x1="305" y1="975" x2="910" y2="975" stroke="#64748b" stroke-width="4.5"/>
   </svg>`;
 }
 
 function buildEvidenceTableSvg() {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${PLATE_WIDTH}" height="${PLATE_HEIGHT}" viewBox="0 0 ${PLATE_WIDTH} ${PLATE_HEIGHT}">
     ${commonDefs()}
-    <rect width="1200" height="2100" fill="url(#archiveSlate)"/>
-    <circle cx="600" cy="780" r="640" fill="url(#emeraldClearance)"/>
-    <rect x="90" y="320" width="485" height="820" rx="14" fill="#0f253d" stroke="#38bdf8" stroke-width="3.5"/>
-    <rect x="625" y="320" width="485" height="820" rx="14" fill="#231f20" stroke="#f59e0b" stroke-width="3.5"/>
-    <line x1="135" y1="490" x2="530" y2="490" stroke="#38bdf8" stroke-opacity="0.4" stroke-width="2"/>
-    <line x1="670" y1="490" x2="1065" y2="490" stroke="#f59e0b" stroke-opacity="0.4" stroke-width="2"/>
-    <rect x="135" y="535" width="395" height="220" rx="8" fill="#163556"/>
-    <rect x="670" y="535" width="395" height="220" rx="8" fill="#36291c"/>
-    <rect x="135" y="795" width="395" height="290" rx="8" fill="#132c48"/>
-    <rect x="670" y="795" width="395" height="290" rx="8" fill="#2d2218"/>
+    <rect width="1200" height="2100" fill="url(#deskLeather)"/>
+    <circle cx="600" cy="760" r="650" fill="url(#amberLamp)"/>
+    <rect x="85" y="340" width="485" height="790" rx="12" fill="url(#paperDoc)" stroke="#94a3b8" stroke-width="4" transform="rotate(-1.5 327 735)"/>
+    <rect x="630" y="340" width="485" height="790" rx="12" fill="url(#paperDoc)" stroke="#d97706" stroke-width="4" transform="rotate(1.5 872 735)"/>
+    <rect x="130" y="455" width="390" height="220" rx="8" fill="#cbd5e1" stroke="#475569" stroke-width="3"/>
+    <line x1="130" y1="720" x2="495" y2="720" stroke="#334155" stroke-width="6"/>
+    <line x1="130" y1="765" x2="470" y2="765" stroke="#64748b" stroke-width="4.5"/>
+    <line x1="130" y1="810" x2="430" y2="810" stroke="#64748b" stroke-width="4.5"/>
+    <line x1="130" y1="855" x2="480" y2="855" stroke="#64748b" stroke-width="4.5"/>
+    <rect x="675" y="455" width="390" height="220" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="3"/>
+    <circle cx="870" cy="565" r="58" fill="none" stroke="#dc2626" stroke-width="5"/>
+    <line x1="675" y1="720" x2="1045" y2="720" stroke="#78350f" stroke-width="6"/>
+    <line x1="675" y1="765" x2="1015" y2="765" stroke="#92400e" stroke-width="4.5"/>
+    <line x1="675" y1="810" x2="980" y2="810" stroke="#92400e" stroke-width="4.5"/>
+    <line x1="675" y1="855" x2="1030" y2="855" stroke="#92400e" stroke-width="4.5"/>
   </svg>`;
 }
 
@@ -169,7 +229,7 @@ function findCustomSceneAsset(plateName) {
 
 /**
  * Resolve each plate to a custom scene image in assets/scenes/ when available,
- * or generate/cache a fallback SVG plate in cacheDir. Returns { name: filePath }.
+ * or generate/cache a detailed fallback SVG scene in cacheDir. Returns { name: filePath }.
  */
 export function ensurePlatesCached(cacheDir) {
   fs.mkdirSync(cacheDir, { recursive: true });
