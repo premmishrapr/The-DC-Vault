@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Path: orchestrate.py
 """End-to-end cloud orchestrator for The Redacted Files YouTube Shorts pipeline."""
 
 from __future__ import annotations
@@ -170,13 +171,13 @@ def fetch_target_topic_row(sheets_svc, sheet_id: str, sr_no_override: str) -> di
     sr_col = col_idx("sr. no.", "sr no", "sr_no", "s.no.", "sno", "id")
     if sr_col is None:
         sr_col = 0
-    topic_col = col_idx("topic", "title", "subject", "case")
+    topic_col = col_idx("case name", "topic", "title", "subject", "case")
     if topic_col is None:
         topic_col = 1
-    cat_col = col_idx("category", "genre", "type")
+    cat_col = col_idx("category / region", "category", "genre", "type")
     year_col = col_idx("year", "era", "date", "period")
     status_col = col_idx("status", "state")
-    notes_col = col_idx("notes", "angle", "hook", "summary", "context", "details")
+    notes_col = col_idx("video hook / angle", "core mystery / operation", "key twist & verified outcome", "notes", "angle", "hook", "summary", "context", "details")
     vid_col = col_idx("youtube_id", "video_id", "youtube id", "video id")
     url_col = col_idx("youtube_url", "video_url", "youtube url", "url")
     pub_col = col_idx("published_at", "published at", "published_date")
@@ -302,15 +303,15 @@ Category: {category}
 Time Period / Year: {year}
 Editorial Notes / Angle: {notes or "Uncover the hidden turning point, documented facts, and lingering mystery."}
 
-Write a punchy, high-tension narration script designed to run ~46 to 53 seconds when spoken briskly (~115 to 138 words total across 7 to 9 short lines).
+Write a razor-sharp narration script designed to run ~26 to 31 seconds when spoken briskly (~70 to 84 words total across 5 to 6 short lines).
 
 Rules for narration lines:
-- Line 0 MUST be a scroll-stopping hook (6-12 words) that creates immediate curiosity or tension without clichés.
-- Each line should be 1-2 crisp sentences (roughly 10-18 words) that sound natural when read aloud by a documentary narrator.
+- Line 0 MUST be a scroll-stopping hook (6-10 words) that creates immediate curiosity or tension in the first 2 seconds.
+- Each line should be 1 crisp sentence (roughly 11-15 words) that sounds natural when read aloud by a documentary narrator.
 - Do NOT put hashtags or stage directions inside spoken text.
-- End with a gripping final takeaway or unanswered question.
+- End with a punchy final line that lands before the 32-second mark.
 
-Also design a matching `shots` array with one entry per line (`lineIndex` 0..N-1). Each shot must use one of these exact presets:
+Also design a matching `shots` array with one entry per line (`lineIndex` 0..N-1). Rotate across different visual presets so no two adjacent lines look repetitive:
 "dossierOpen", "warRoomBrief", "mapStrike", "timelineShift", "evidenceSplit", "verdictStamp".
 
 Return ONLY valid JSON matching this schema:
@@ -327,14 +328,14 @@ Return ONLY valid JSON matching this schema:
     {{
       "text": "Spoken line text here.",
       "display": "Optional punchier display caption (or same as text)",
-      "pause_after": 0.14
+      "pause_after": 0.06
     }}
   ],
   "shots": [
     {{
       "lineIndex": 0,
-      "preset": "dossierOpen",
-      "stamp": "CLASSIFIED",
+      "preset": "mapStrike",
+      "stamp": "CASE FILE",
       "tag": "FILE // 01",
       "headline": "SHORT UPPERCASE HEADLINE",
       "subline": "Brief context line",
@@ -357,38 +358,33 @@ Return ONLY valid JSON matching this schema:
 
 
 def build_fallback_script(row_info: dict[str, Any]) -> dict[str, Any]:
-    """Deterministic documentary script when external LLM models are unavailable."""
+    """Deterministic ~28s documentary script when external LLM models are unavailable."""
     topic = row_info["topic"]
     category = row_info["category"]
     year = row_info["year"]
-    notes = row_info["notes"] or "Official accounts left critical gaps that only later records exposed."
+    notes = row_info["notes"] or "Official records left critical gaps that only later files exposed."
 
+    hook_line = notes if 25 <= len(notes) <= 85 else f"What really happened behind {topic} stayed hidden for decades."
     raw_lines = [
-        f"What really happened behind {topic} was buried for years.",
-        f"Recorded under {year}, this file sits inside {category} for a reason.",
-        notes if len(notes) <= 130 else notes[:127].rsplit(" ", 1)[0] + ".",
-        "At first, the public explanation sounded neat, tidy, and completely settled.",
-        "Yet every new document pushed the timeline further off the official map.",
-        "Key decisions happened behind closed doors with no public transcript.",
-        "By the time questions reached the surface, crucial records had already vanished.",
-        "Nothing about this case ends cleanly, and the biggest question still remains.",
+        hook_line,
+        f"In {year}, this {category} case triggered a major turning point.",
+        "Public statements gave a neat version while key facts stayed sealed.",
+        "Later files and investigations exposed details nobody expected.",
+        "Even today, the central mystery still refuses a clean answer.",
     ]
     presets = [
+        "mapStrike",
         "dossierOpen",
-        "warRoomBrief",
         "evidenceSplit",
         "timelineShift",
-        "mapStrike",
-        "warRoomBrief",
-        "evidenceSplit",
         "verdictStamp",
     ]
-    lines_out = [{"text": ln, "display": ln, "pause_after": 0.12} for ln in raw_lines]
+    lines_out = [{"text": ln, "display": ln, "pause_after": 0.05} for ln in raw_lines]
     shots_out = [
         {
             "lineIndex": i,
             "preset": presets[i % len(presets)],
-            "stamp": "DECLASSIFIED" if i == len(raw_lines) - 1 else "CLASSIFIED",
+            "stamp": "DECLASSIFIED" if i == len(raw_lines) - 1 else "CASE FILE",
             "tag": f"CASE // {i + 1:02d}",
             "headline": topic[:40].upper(),
             "subline": f"{year} • {category}",
@@ -432,23 +428,27 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: dict[str, An
 
     norm_lines: list[dict[str, Any]] = []
     total_words = 0
-    for item in raw_lines:
+    for item in raw_lines[:7]:
         if isinstance(item, str):
             txt = item.strip()
             disp = txt
-            pause = 0.14
+            pause = 0.05
         elif isinstance(item, dict):
             txt = str(item.get("text") or item.get("display") or "").strip()
             disp = str(item.get("display") or txt).strip()
-            pause = item.get("pause_after", 0.14)
+            pause = item.get("pause_after", 0.05)
             try:
-                pause = max(0.05, min(0.40, float(pause)))
+                pause = max(0.02, min(0.12, float(pause)))
             except (TypeError, ValueError):
-                pause = 0.14
+                pause = 0.05
         else:
             continue
         if not txt:
             continue
+        words = txt.split()
+        if len(words) > 20:
+            txt = " ".join(words[:20])
+            disp = txt
         total_words += len(txt.split())
         norm_lines.append({"text": txt, "display": disp or txt, "pause_after": pause})
 
@@ -467,14 +467,20 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: dict[str, An
                 l_idx = pos
             shots_by_idx[l_idx] = s
 
-    default_presets = ["dossierOpen", "warRoomBrief", "mapStrike", "timelineShift", "evidenceSplit", "verdictStamp"]
+    default_presets = ["mapStrike", "dossierOpen", "evidenceSplit", "timelineShift", "warRoomBrief", "verdictStamp"]
     norm_shots: list[dict[str, Any]] = []
+    prev_preset = ""
     for i, line_obj in enumerate(norm_lines):
         s = shots_by_idx.get(i) or {}
         preset = str(s.get("preset") or "").strip()
-        if preset not in VALID_PRESETS:
-            preset = "verdictStamp" if i == len(norm_lines) - 1 else default_presets[i % len(default_presets)]
-        stamp = str(s.get("stamp") or ("DECLASSIFIED" if preset == "verdictStamp" else "CLASSIFIED")).strip().upper()
+        if preset not in VALID_PRESETS or preset == prev_preset:
+            cand = "verdictStamp" if i == len(norm_lines) - 1 and prev_preset != "verdictStamp" else default_presets[i % len(default_presets)]
+            if cand == prev_preset:
+                cand = next((p for p in default_presets if p != prev_preset), "dossierOpen")
+            preset = cand
+        prev_preset = preset
+
+        stamp = str(s.get("stamp") or ("DECLASSIFIED" if preset == "verdictStamp" else "CASE FILE")).strip().upper()
         tag = str(s.get("tag") or f"FILE // {i + 1:02d}").strip().upper()
         headline = str(s.get("headline") or line_obj["display"]).strip()[:44].upper()
         subline = str(s.get("subline") or row_info["category"]).strip()[:80]
@@ -705,7 +711,7 @@ def main() -> int:
             "--thumb",
             str(THUMB_JPG_PATH),
         ],
-        "Dark-Anime 2D Canvas compositor & FFmpeg encode",
+        "Archive & Map 2D Canvas compositor & FFmpeg encode",
     )
 
     if dry_run:
