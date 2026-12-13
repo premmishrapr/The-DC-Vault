@@ -3,14 +3,14 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>The Redacted Files — Dynamic Case-Aligned Compositor</title>
+<title>The Redacted Files — Clean Scene Cinema</title>
 <style>
   html, body {
     margin: 0;
     padding: 0;
     width: 1080px;
     height: 1920px;
-    background: #07111f;
+    background: #050b14;
     overflow: hidden;
   }
 </style>
@@ -40,7 +40,6 @@
   };
 
   const FONT_IMPACT = '"Impact", "Arial Black", "Liberation Sans", sans-serif';
-  const FONT_SANS = '"Liberation Sans", "DejaVu Sans", Arial, sans-serif';
   const FONT_MONO = '"Liberation Mono", "DejaVu Sans Mono", Consolas, monospace';
 
   const canvas = document.getElementById('stage');
@@ -49,21 +48,21 @@
   let STATE = { script: {}, lines: {} };
   let PLATES = {};
   let EDGE_FADE = null;
+  let MOTES = [];
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
 
   function clamp01(v) {
     return v < 0 ? 0 : v > 1 ? 1 : v;
-  }
-
-  function easeOutCubic(t) {
-    const x = clamp01(t);
-    return 1 - Math.pow(1 - x, 3);
-  }
-
-  function easeOutBack(t) {
-    const x = clamp01(t);
-    const c1 = 1.70158;
-    const c3 = c1 + 1;
-    return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
   }
 
   function loadImage(src) {
@@ -81,20 +80,31 @@
     ov.height = H;
     const octx = ov.getContext('2d');
 
-    const topGrad = octx.createLinearGradient(0, 0, 0, 290);
-    topGrad.addColorStop(0, 'rgba(5, 12, 22, 0.88)');
-    topGrad.addColorStop(1, 'rgba(5, 12, 22, 0)');
+    const topGrad = octx.createLinearGradient(0, 0, 0, 260);
+    topGrad.addColorStop(0, 'rgba(5, 11, 20, 0.85)');
+    topGrad.addColorStop(1, 'rgba(5, 11, 20, 0)');
     octx.fillStyle = topGrad;
-    octx.fillRect(0, 0, W, 290);
+    octx.fillRect(0, 0, W, 260);
 
-    const botGrad = octx.createLinearGradient(0, 1210, 0, H);
-    botGrad.addColorStop(0, 'rgba(5, 12, 22, 0)');
-    botGrad.addColorStop(0.42, 'rgba(5, 12, 22, 0.72)');
-    botGrad.addColorStop(1, 'rgba(5, 12, 22, 0.92)');
+    const botGrad = octx.createLinearGradient(0, 1220, 0, H);
+    botGrad.addColorStop(0, 'rgba(5, 11, 20, 0)');
+    botGrad.addColorStop(0.5, 'rgba(5, 11, 20, 0.65)');
+    botGrad.addColorStop(1, 'rgba(5, 11, 20, 0.88)');
     octx.fillStyle = botGrad;
-    octx.fillRect(0, 1210, W, H - 1210);
+    octx.fillRect(0, 1220, W, H - 1220);
 
     EDGE_FADE = ov;
+
+    const rand = mulberry32(9090);
+    MOTES = Array.from({ length: 24 }, () => ({
+      x: 60 + rand() * (W - 120),
+      y: 260 + rand() * 1020,
+      r: 1.8 + rand() * 2.8,
+      vx: (rand() - 0.5) * 16,
+      vy: -10 - rand() * 16,
+      alpha: 0.22 + rand() * 0.35,
+      color: rand() > 0.5 ? '#fde68a' : '#bae6fd',
+    }));
   }
 
   function wrapTextLines(context, text, maxWidth) {
@@ -114,47 +124,9 @@
     return rows;
   }
 
-  function roundRectPath(x, y, w, h, r) {
-    const rad = Math.min(r, w / 2, h / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + rad, y);
-    ctx.arcTo(x + w, y, x + w, y + h, rad);
-    ctx.arcTo(x + w, y + h, x, y + h, rad);
-    ctx.arcTo(x, y + h, x, y, rad);
-    ctx.arcTo(x, y, x + w, y, rad);
-    ctx.closePath();
-  }
-
-  function drawStampBadge(text, cx, cy, angleDeg, scale, isVerified) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate((angleDeg * Math.PI) / 180);
-    ctx.scale(scale, scale);
-
-    const borderCol = isVerified ? '#34d399' : '#f59e0b';
-    const bgCol = isVerified ? 'rgba(6, 78, 59, 0.92)' : 'rgba(120, 53, 15, 0.92)';
-
-    ctx.font = `900 28px ${FONT_IMPACT}`;
-    const metrics = ctx.measureText(text);
-    const bw = Math.max(190, metrics.width + 36);
-    const bh = 50;
-
-    ctx.fillStyle = bgCol;
-    ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
-    ctx.strokeStyle = borderCol;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, 0, 2);
-    ctx.restore();
-  }
-
   function getShots() {
     const lines = STATE.lines.lines || [];
-    const total = Number(STATE.lines.total_duration) || 30;
+    const total = Number(STATE.lines.total_duration) || 28;
     const rawShots = STATE.script.shots || STATE.script.scenePlan || [];
 
     if (!lines.length) {
@@ -163,12 +135,8 @@
           index: 0,
           start: 0,
           end: total,
-          preset: 'dossierOpen',
-          stamp: 'CASE FILE',
-          tag: 'FILE // 01',
+          preset: 'warRoomBrief',
           headline: STATE.script.topic || 'THE REDACTED FILES',
-          subline: STATE.script.category || 'ARCHIVE RECORD',
-          data: {},
         },
       ];
     }
@@ -182,348 +150,35 @@
         start: i === 0 ? 0 : line.start,
         end: nextLine ? nextLine.start : total,
         preset,
-        stamp: String(s.stamp || (preset === 'verdictStamp' ? 'VERIFIED' : 'CASE FILE')).toUpperCase(),
-        tag: String(s.tag || `FILE // 0${i + 1}`).toUpperCase(),
-        headline: String(s.headline || line.text).slice(0, 46).toUpperCase(),
-        subline: String(s.subline || line.display || line.text),
-        data: s.data || {},
+        headline: String(s.headline || line.text).slice(0, 44).toUpperCase(),
         line,
       };
     });
   }
 
-  function drawTopHeader(shot, t, totalDuration) {
+  function drawMinimalHeader(shot, t, totalDuration) {
     ctx.save();
     ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-    ctx.fillRect(56, 68, 968, 4);
+    ctx.fillRect(56, 72, 968, 4);
     ctx.fillStyle = '#fbbf24';
-    ctx.fillRect(56, 68, 968 * clamp01(t / totalDuration), 4);
-
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.font = `700 18px ${FONT_MONO}`;
-    ctx.fillStyle = '#fde68a';
-    const topicLabel = String(STATE.script.topic || 'THE REDACTED FILES').toUpperCase().slice(0, 28);
-    ctx.fillText(`${topicLabel}  //  ${shot.tag}`, 56, 98);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#7dd3fc';
-    ctx.fillText(`${Math.max(0, Math.ceil(totalDuration - t))}S`, 1024, 98);
+    ctx.fillRect(56, 72, 968 * clamp01(t / totalDuration), 4);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.font = `900 44px ${FONT_IMPACT}`;
-    const hLines = wrapTextLines(ctx, shot.headline, 730).slice(0, 2);
+    ctx.font = `900 46px ${FONT_IMPACT}`;
+    const hLines = wrapTextLines(ctx, shot.headline, 968).slice(0, 2);
     hLines.forEach((hl, i) => {
-      const hy = 126 + i * 50;
-      ctx.fillStyle = 'rgba(4, 10, 20, 0.9)';
-      ctx.fillText(hl, 59, hy + 4);
+      const hy = 96 + i * 52;
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = 'rgba(4, 10, 20, 0.92)';
+      ctx.strokeText(hl, 56, hy);
       ctx.fillStyle = i === hLines.length - 1 ? '#fde047' : '#ffffff';
       ctx.fillText(hl, 56, hy);
     });
     ctx.restore();
   }
 
-  function drawDynamicCaseVisual(shot, p, t, allShots) {
-    const d = shot.data || {};
-    const reveal = easeOutCubic(Math.min(1, p * 3.2 + 0.25));
-    const topic = String(STATE.script.topic || 'CASE ARCHIVE').toUpperCase();
-    const year = String(d.date || STATE.script.year || 'ARCHIVE').toUpperCase();
-    const location = String(d.location || STATE.script.category || 'FIELD SECTOR');
-
-    ctx.save();
-    ctx.globalAlpha = reveal;
-
-    if (shot.preset === 'mapStrike') {
-      // Topographic / Geographic Location & Route Visual
-      const boxX = 64;
-      const boxY = 305;
-      const boxW = 952;
-      const boxH = 825;
-
-      roundRectPath(boxX, boxY, boxW, boxH, 18);
-      ctx.fillStyle = 'rgba(7, 25, 42, 0.86)';
-      ctx.fill();
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      // Radar / Elevation Rings
-      const cx = 540;
-      const cy = 645;
-      [115, 205, 290].forEach((r, idx) => {
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.strokeStyle = idx === 1 ? 'rgba(251, 191, 36, 0.55)' : 'rgba(125, 211, 252, 0.28)';
-        ctx.lineWidth = idx === 1 ? 3 : 2;
-        ctx.stroke();
-      });
-
-      // Sweep line
-      const angle = ((t * 110) % 360) * (Math.PI / 180);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Math.cos(angle) * 290, cy + Math.sin(angle) * 290);
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 3.5;
-      ctx.stroke();
-
-      // Target Pin & Vector
-      ctx.beginPath();
-      ctx.moveTo(270, 740);
-      ctx.quadraticCurveTo(420, 520, cx, cy);
-      ctx.setLineDash([12, 8]);
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.beginPath();
-      ctx.arc(270, 740, 12, 0, Math.PI * 2);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(cx, cy, 16, 0, Math.PI * 2);
-      ctx.fillStyle = '#ef4444';
-      ctx.fill();
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = '#ffffff';
-      ctx.stroke();
-
-      // Real Location & Coordinates Readout
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.font = `700 20px ${FONT_MONO}`;
-      ctx.fillStyle = '#7dd3fc';
-      ctx.fillText(`SECTOR // ${String(d.coords || location).toUpperCase().slice(0, 42)}`, boxX + 36, boxY + 28);
-
-      ctx.font = `900 32px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(location.slice(0, 38), boxX + 36, boxY + 62);
-
-      // Bottom Fact Strip inside Map
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-      ctx.fillRect(boxX + 28, boxY + boxH - 145, boxW - 56, 115);
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(boxX + 28, boxY + boxH - 145, 8, 115);
-
-      ctx.font = `700 18px ${FONT_MONO}`;
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillText(String(d.bearing || `RECORDED // ${year}`).toUpperCase().slice(0, 45), boxX + 54, boxY + boxH - 128);
-
-      ctx.font = `700 24px ${FONT_SANS}`;
-      ctx.fillStyle = '#f8fafc';
-      wrapTextLines(ctx, d.finding || shot.subline, boxW - 110)
-        .slice(0, 2)
-        .forEach((ln, idx) => {
-          ctx.fillText(ln, boxX + 54, boxY + boxH - 96 + idx * 30);
-        });
-    } else if (shot.preset === 'evidenceSplit') {
-      // Side-by-Side Document / Theory Comparison with Real Facts
-      const leftTitle = String(d.leftTitle || 'INITIAL CLAIM').toUpperCase().slice(0, 24);
-      const rightTitle = String(d.rightTitle || 'FORENSIC RECORD').toUpperCase().slice(0, 24);
-      const leftPts = Array.isArray(d.leftPoints) && d.leftPoints.length ? d.leftPoints : [shot.subline];
-      const rightPts = Array.isArray(d.rightPoints) && d.rightPoints.length ? d.rightPoints : [d.finding || shot.headline];
-
-      // Left Card (Parchment / Official Claim)
-      roundRectPath(64, 310, 456, 815, 16);
-      ctx.fillStyle = '#f8f4e8';
-      ctx.fill();
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-
-      ctx.fillStyle = '#0369a1';
-      ctx.fillRect(64, 310, 456, 68);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.font = `900 22px ${FONT_MONO}`;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(leftTitle, 90, 344);
-
-      ctx.textBaseline = 'top';
-      ctx.font = `700 26px ${FONT_SANS}`;
-      ctx.fillStyle = '#0f172a';
-      let ly = 412;
-      leftPts.slice(0, 3).forEach((pt) => {
-        const lines = wrapTextLines(ctx, `• ${pt}`, 402).slice(0, 4);
-        lines.forEach((ln) => {
-          ctx.fillText(ln, 90, ly);
-          ly += 34;
-        });
-        ly += 18;
-      });
-
-      // Right Card (Amber / Verified Twist)
-      roundRectPath(560, 310, 456, 815, 16);
-      ctx.fillStyle = '#fef9ec';
-      ctx.fill();
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-
-      ctx.fillStyle = '#b45309';
-      ctx.fillRect(560, 310, 456, 68);
-      ctx.textBaseline = 'middle';
-      ctx.font = `900 22px ${FONT_MONO}`;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(rightTitle, 586, 344);
-
-      ctx.textBaseline = 'top';
-      ctx.font = `700 26px ${FONT_SANS}`;
-      ctx.fillStyle = '#451a03';
-      let ry = 412;
-      rightPts.slice(0, 3).forEach((pt) => {
-        const lines = wrapTextLines(ctx, `• ${pt}`, 402).slice(0, 4);
-        lines.forEach((ln) => {
-          ctx.fillText(ln, 586, ry);
-          ry += 34;
-        });
-        ry += 18;
-      });
-    } else if (shot.preset === 'timelineShift') {
-      // Chronological Progression using Real Beats from the Script
-      const boxX = 64;
-      const boxY = 305;
-      const boxW = 952;
-      const boxH = 825;
-
-      roundRectPath(boxX, boxY, boxW, boxH, 18);
-      ctx.fillStyle = 'rgba(9, 21, 38, 0.88)';
-      ctx.fill();
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.moveTo(145, 385);
-      ctx.lineTo(145, 1045);
-      ctx.stroke();
-
-      const steps = allShots.slice(0, 4);
-      steps.forEach((st, idx) => {
-        const ny = 425 + idx * 185;
-        const isCurrent = st.index === shot.index;
-
-        ctx.beginPath();
-        ctx.arc(145, ny + 38, isCurrent ? 20 : 14, 0, Math.PI * 2);
-        ctx.fillStyle = isCurrent ? '#fbbf24' : '#38bdf8';
-        ctx.fill();
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
-
-        roundRectPath(195, ny - 14, 785, 138, 12);
-        ctx.fillStyle = isCurrent ? '#fdfbf2' : 'rgba(248, 250, 252, 0.86)';
-        ctx.fill();
-        if (isCurrent) {
-          ctx.strokeStyle = '#f59e0b';
-          ctx.lineWidth = 4;
-          ctx.stroke();
-        }
-
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.font = `900 19px ${FONT_MONO}`;
-        ctx.fillStyle = isCurrent ? '#b45309' : '#0369a1';
-        ctx.fillText(`${st.tag}  •  ${String((st.data && st.data.date) || year).toUpperCase()}`, 222, ny + 2);
-
-        ctx.font = `700 24px ${FONT_SANS}`;
-        ctx.fillStyle = '#0f172a';
-        const stepTxt = (st.line && (st.line.spoken || st.line.text)) || st.subline;
-        wrapTextLines(ctx, stepTxt, 730)
-          .slice(0, 2)
-          .forEach((ln, li) => {
-            ctx.fillText(ln, 222, ny + 34 + li * 30);
-          });
-      });
-    } else {
-      // dossierOpen / warRoomBrief / verdictStamp — Realistic Typed Case Dossier Sheet
-      const docX = 76;
-      const docY = 305;
-      const docW = 928;
-      const docH = 825;
-
-      roundRectPath(docX, docY, docW, docH, 16);
-      ctx.fillStyle = '#fcf9f0';
-      ctx.fill();
-      ctx.strokeStyle = shot.preset === 'verdictStamp' ? '#10b981' : '#d97706';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-
-      // Top Dossier Header Bar
-      ctx.fillStyle = shot.preset === 'verdictStamp' ? '#065f46' : '#1e293b';
-      ctx.fillRect(docX, docY, docW, 74);
-
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.font = `900 22px ${FONT_MONO}`;
-      ctx.fillStyle = '#fde68a';
-      ctx.fillText(`CASE DOSSIER // ${String(STATE.script.case_id || 'TRF-001')}`, docX + 34, docY + 37);
-
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(`${year}  •  ${location.toUpperCase().slice(0, 24)}`, docX + docW - 34, docY + 37);
-
-      // Subject Line
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.font = `900 32px ${FONT_SANS}`;
-      ctx.fillStyle = '#0f172a';
-      ctx.fillText(`SUBJECT: ${topic.slice(0, 34)}`, docX + 38, docY + 102);
-
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(docX + 38, docY + 150);
-      ctx.lineTo(docX + docW - 38, docY + 150);
-      ctx.stroke();
-
-      // Main Typed Case Narration & Evidence Points
-      ctx.font = `700 29px ${FONT_SANS}`;
-      ctx.fillStyle = '#1e293b';
-      const bodyText = (shot.line && (shot.line.spoken || shot.line.text)) || shot.subline;
-      const bodyRows = wrapTextLines(ctx, bodyText, docW - 84).slice(0, 4);
-      bodyRows.forEach((ln, idx) => {
-        ctx.fillText(ln, docX + 38, docY + 178 + idx * 42);
-      });
-
-      // Verified Finding Callout Box inside Dossier
-      const findingTxt = String(d.finding || (d.rightPoints && d.rightPoints[0]) || shot.subline);
-      const callY = docY + 385;
-      ctx.fillStyle = shot.preset === 'verdictStamp' ? '#ecfdf5' : '#fef3c7';
-      ctx.fillRect(docX + 38, callY, docW - 76, 185);
-      ctx.fillStyle = shot.preset === 'verdictStamp' ? '#059669' : '#d97706';
-      ctx.fillRect(docX + 38, callY, 10, 185);
-
-      ctx.font = `900 20px ${FONT_MONO}`;
-      ctx.fillStyle = shot.preset === 'verdictStamp' ? '#065f46' : '#92400e';
-      ctx.fillText(String(d.status || 'KEY RECORD').toUpperCase().slice(0, 38), docX + 68, callY + 22);
-
-      ctx.font = `700 26px ${FONT_SANS}`;
-      ctx.fillStyle = '#0f172a';
-      wrapTextLines(ctx, findingTxt, docW - 130)
-        .slice(0, 3)
-        .forEach((ln, idx) => {
-          ctx.fillText(ln, docX + 68, callY + 58 + idx * 34);
-        });
-
-      // Footer Metadata on Document
-      ctx.font = `700 19px ${FONT_MONO}`;
-      ctx.fillStyle = '#64748b';
-      ctx.fillText(`LOCATION: ${location.toUpperCase().slice(0, 36)}`, docX + 38, docY + docH - 64);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#991b1b';
-      ctx.fillText(`REF: ${String(d.coords || year).toUpperCase().slice(0, 26)}`, docX + docW - 38, docY + docH - 64);
-    }
-
-    ctx.restore();
-  }
-
-  function drawCaptions(t) {
+  function drawCleanCaptions(t) {
     const lines = STATE.lines.lines || [];
     let activeLine = lines.find((l) => t >= l.start && t < l.end + 0.25);
     if (!activeLine) {
@@ -543,14 +198,14 @@
       else if (activeIdx > 0) activeIdx -= 1;
     }
 
-    const chunkSize = 5;
+    const chunkSize = 4;
     const chunkStart = Math.floor(activeIdx / chunkSize) * chunkSize;
     const chunk = words.slice(chunkStart, chunkStart + chunkSize);
 
-    const maxW = 960;
+    const maxW = 940;
     ctx.save();
-    ctx.font = `900 56px ${FONT_IMPACT}`;
-    const spaceW = 22;
+    ctx.font = `900 64px ${FONT_IMPACT}`;
+    const spaceW = 24;
     const rows = [];
     let curRow = [];
     let curWidth = 0;
@@ -569,18 +224,18 @@
     });
     if (curRow.length) rows.push({ items: curRow, width: curWidth });
 
-    const baseY = 1285;
+    const baseY = 1350;
     rows.forEach((row, rIdx) => {
       let rx = (W - row.width) / 2;
-      const ry = baseY + rIdx * 78;
+      const ry = baseY + rIdx * 88;
       row.items.forEach((item) => {
         const isAct = item.globalIdx === activeIdx && t >= item.w.start - 0.04;
         const isSpoken = item.globalIdx < activeIdx;
 
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.lineWidth = 8;
-        ctx.strokeStyle = 'rgba(4, 10, 20, 0.94)';
+        ctx.lineWidth = 9;
+        ctx.strokeStyle = 'rgba(4, 10, 20, 0.95)';
         ctx.strokeText(item.label, rx + 7, ry + 3);
 
         ctx.fillStyle = isAct ? '#fde047' : isSpoken ? '#e2e8f0' : '#ffffff';
@@ -591,7 +246,7 @@
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
-    ctx.font = `700 17px ${FONT_MONO}`;
+    ctx.font = `700 18px ${FONT_MONO}`;
     ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
     ctx.fillText(`THE REDACTED FILES  •  ${String(STATE.script.year || 'ARCHIVE').toUpperCase()}`, W / 2, 1815);
     ctx.restore();
@@ -615,54 +270,61 @@
 
   window.renderFrameToJpeg = function (tSec) {
     const t = Math.max(0, Number(tSec) || 0);
-    const total = Number(STATE.lines.total_duration) || 30;
+    const total = Number(STATE.lines.total_duration) || 28;
 
     const shots = getShots();
     const activeShot = shots.find((s) => t >= s.start && t < s.end) || shots[shots.length - 1];
     const shotDur = Math.max(0.5, activeShot.end - activeShot.start);
     const p = clamp01((t - activeShot.start) / shotDur);
 
-    ctx.fillStyle = '#07111f';
+    ctx.fillStyle = '#050b14';
     ctx.fillRect(0, 0, W, H);
 
-    const plateName = PLATE_MAP[activeShot.preset] || 'dossier_desk';
+    const plateName = PLATE_MAP[activeShot.preset] || 'war_room_brief';
     const plate = PLATES[plateName];
     if (plate) {
-      const zoom = 1.03 + p * 0.08;
+      const zoom = 1.04 + p * 0.14;
       const dir = activeShot.index % 2 === 0 ? 1 : -1;
-      const panX = dir * (p - 0.5) * 44;
-      const panY = (0.5 - p) * 30;
+      const panX = dir * (p - 0.5) * 90;
+      const panY = (0.5 - p) * 55;
 
       ctx.save();
-      ctx.translate(W / 2 + panX, H / 2 + panY);
+      ctx.translate(W / 2 + panX, H / 2 - 40 + panY);
       ctx.scale(zoom, zoom);
       ctx.drawImage(plate, -plate.width / 2, -plate.height / 2);
       ctx.restore();
     }
 
+    MOTES.forEach((pt) => {
+      const dx = (((pt.x + pt.vx * t - 60) % (W - 120)) + (W - 120)) % (W - 120) + 60;
+      const dy = (((pt.y + pt.vy * t - 260) % 1020) + 1020) % 1020 + 260;
+      ctx.save();
+      ctx.globalAlpha = pt.alpha;
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(dx, dy, pt.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+
     if (EDGE_FADE) ctx.drawImage(EDGE_FADE, 0, 0);
 
-    drawTopHeader(activeShot, t, total);
-    drawDynamicCaseVisual(activeShot, p, t, shots);
-
-    const stampScale = 1.45 - 0.45 * easeOutBack(Math.min(1, p * 5));
-    drawStampBadge(activeShot.stamp, 905, 175, -6, stampScale, activeShot.stamp.includes('VERIF') || activeShot.stamp.includes('DECLASS'));
-
-    drawCaptions(t);
+    drawMinimalHeader(activeShot, t, total);
+    drawCleanCaptions(t);
 
     return canvas.toDataURL('image/jpeg', 0.90).slice(23);
   };
 
   window.renderCoverToJpeg = function (scriptData) {
     const s = scriptData || STATE.script || {};
-    ctx.fillStyle = '#07111f';
+    ctx.fillStyle = '#050b14';
     ctx.fillRect(0, 0, W, H);
 
     const plate = PLATES.recon_night || PLATES.war_room_brief || PLATES.dossier_desk;
     if (plate) {
       ctx.save();
       ctx.translate(W / 2, H / 2 - 60);
-      ctx.scale(1.10, 1.10);
+      ctx.scale(1.12, 1.12);
       ctx.drawImage(plate, -plate.width / 2, -plate.height / 2);
       ctx.restore();
     }
@@ -673,7 +335,7 @@
     ctx.textBaseline = 'top';
     ctx.font = `900 28px ${FONT_MONO}`;
     ctx.fillStyle = '#fde047';
-    ctx.fillText('THE REDACTED FILES', W / 2, 102);
+    ctx.fillText('THE REDACTED FILES', W / 2, 104);
 
     const idx = Number(s.coverLineIndex ?? 0);
     const coverLineObj = Array.isArray(s.lines) && s.lines[idx] ? s.lines[idx] : null;
@@ -690,12 +352,12 @@
       .join(' ')
       .toUpperCase();
 
-    ctx.font = `900 98px ${FONT_IMPACT}`;
+    ctx.font = `900 102px ${FONT_IMPACT}`;
     const rows = wrapTextLines(ctx, shortHook, 940).slice(0, 3);
-    const startY = 1245;
+    const startY = 1255;
 
     rows.forEach((row, rIdx) => {
-      const ry = startY + rIdx * 108;
+      const ry = startY + rIdx * 112;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.lineWidth = 10;
