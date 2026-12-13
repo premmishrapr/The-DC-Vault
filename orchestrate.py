@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -43,8 +43,11 @@ DEFAULT_SHEET_TAB = "Shorts Topics"
 DEFAULT_MAX_SHORTS_PER_DAY = 2
 DEFAULT_GEMINI_MODELS = [
     "gemini-2.5-flash",
-    "gemini-3.0-flash",
-    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite-preview",
 ]
 
 VALID_PRESETS = {
@@ -326,25 +329,15 @@ Hook / Angle: {hook or "Lead with the sharpest specific anomaly or turning point
 Core Mystery / Facts: {mystery or "Documented facts and core anomaly."}
 Verified Twist / Outcome: {twist or notes or "What evidence or later investigation revealed."}
 
-Write a tight, fact-packed narration script (~26 to 31 seconds spoken briskly, ~72 to 86 words across 5 to 6 lines).
+Write a tight, fact-packed narration script targeting ~25 to 30 seconds when spoken briskly (~74 to 88 words across 5 or 6 crisp lines). You MUST write at least 5 lines and at least 70 words so the Short has a complete beginning, middle, and ending.
 
 CRITICAL DETAILING RULES:
 - Every single line MUST carry concrete historical, geographic, forensic, or documented facts (real places, dates/centuries, numbers, names/documents, or physical evidence).
 - STRICTLY BAN vague filler lines like "the biggest question still remains", "nobody expected what happened next", "nothing ends cleanly", or generic clichés.
-- Line 0 MUST be a specific, high-curiosity hook (7-12 words) anchored in a real fact or anomaly from this case.
+- Line 0 MUST be a specific, high-curiosity hook (8-13 words) anchored in a real fact or anomaly from this case.
 - Line 1 MUST ground the exact setting, region/altitude/location, and year/era.
 - Middle lines MUST state exact evidence, mechanisms, documents, or investigations.
 - Final line MUST state the verified finding, scientific/historical twist, or concrete unresolved record.
-
-VISUAL ALIGNMENT RULES:
-- Choose `preset` for each shot to match what that line is actually talking about:
-  - `mapStrike`: locations, coordinates, routes, terrain, borders, or geography
-  - `dossierOpen`: official documents, memos, logs, records, or archival filings
-  - `evidenceSplit`: comparing two claims, theories, accounts, or before vs. after evidence
-  - `timelineShift`: sequence of events, dates, centuries, or chronological shifts
-  - `warRoomBrief`: operational overview, strategic context, or field conditions
-  - `verdictStamp`: verified conclusion, forensic/historical twist, or final record
-- Populate `data` in EVERY shot with concise, real facts from that beat so overlays match the narration.
 
 Return ONLY valid JSON matching this schema:
 {{
@@ -367,22 +360,7 @@ Return ONLY valid JSON matching this schema:
     {{
       "lineIndex": 0,
       "preset": "mapStrike",
-      "stamp": "CASE FILE",
-      "tag": "FILE // 01",
-      "headline": "SPECIFIC FACT HEADLINE",
-      "subline": "Specific fact subline",
-      "data": {{
-        "date": "{year}",
-        "location": "Specific location from this beat",
-        "coords": "Specific coordinates or elevation/sector",
-        "bearing": "Specific beat focus",
-        "leftTitle": "FIRST RECORD",
-        "leftPoints": ["Specific fact 1"],
-        "rightTitle": "SECOND RECORD",
-        "rightPoints": ["Specific fact 2"],
-        "status": "VERIFIED / DISPUTED",
-        "finding": "Specific verified detail for this beat"
-      }}
+      "headline": "SHORT FACT HEADLINE"
     }}
   ]
 }}
@@ -390,20 +368,20 @@ Return ONLY valid JSON matching this schema:
 
 
 def build_fallback_script(row_info: dict[str, Any]) -> dict[str, Any]:
-    """Deterministic fact-anchored ~28s script when LLM models are unavailable."""
+    """Deterministic ~27s fact-anchored script when LLM models are unavailable."""
     topic = row_info["topic"]
     category = row_info["category"]
     year = row_info["year"]
-    mystery = row_info.get("mystery") or f"Documented anomalies surrounding {topic} in {year}."
-    twist = row_info.get("twist") or f"Later records and analysis revised earlier assumptions about {topic}."
+    mystery = row_info.get("mystery") or f"Documented details around {topic} in {year} raised serious questions."
+    twist = row_info.get("twist") or f"Later evidence and analysis revised earlier explanations of {topic}."
     hook = row_info.get("hook") or f"Inside {topic} ({year}): what the record actually shows."
 
     raw_lines = [
         hook[:95],
-        f"Set in {category} around {year}, {topic} centers on concrete documented records.",
-        mystery[:110],
-        twist[:110],
-        f"Archival files on {topic} ({year}) remain a key reference in {category}.",
+        f"Recorded around {year} in {category}, {topic} centers on concrete documented evidence.",
+        f"Initial accounts faced key gaps: {mystery[:90]}",
+        f"Closer examination changed the picture: {twist[:90]}",
+        f"Today, {topic} ({year}) remains a closely studied record in {category}.",
     ]
     presets = ["mapStrike", "dossierOpen", "evidenceSplit", "timelineShift", "verdictStamp"]
     lines_out = [{"text": ln, "display": ln, "pause_after": 0.05} for ln in raw_lines]
@@ -411,22 +389,7 @@ def build_fallback_script(row_info: dict[str, Any]) -> dict[str, Any]:
         {
             "lineIndex": i,
             "preset": presets[i % len(presets)],
-            "stamp": "VERIFIED" if i == len(raw_lines) - 1 else "CASE FILE",
-            "tag": f"FILE // {i + 1:02d}",
             "headline": raw_lines[i][:42].upper(),
-            "subline": f"{year} • {category}",
-            "data": {
-                "date": year,
-                "location": category,
-                "coords": f"REF // {year}",
-                "bearing": topic[:26].upper(),
-                "leftTitle": "EARLY ACCOUNT",
-                "leftPoints": [mystery[:68]],
-                "rightTitle": "VERIFIED RECORD",
-                "rightPoints": [twist[:68]],
-                "status": f"ARCHIVE // {year}",
-                "finding": twist[:90],
-            },
         }
         for i in range(len(raw_lines))
     ]
@@ -479,8 +442,10 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: dict[str, An
         total_words += len(txt.split())
         norm_lines.append({"text": txt, "display": disp or txt, "pause_after": pause})
 
-    if not norm_lines:
-        raise ValueError("No valid spoken lines after normalization.")
+    if len(norm_lines) < 5 or total_words < 65:
+        raise ValueError(
+            f"Script too short for 25-30s arc ({len(norm_lines)} lines, {total_words} words)."
+        )
 
     raw_shots = parsed.get("shots")
     shots_by_idx: dict[int, dict[str, Any]] = {}
@@ -511,19 +476,11 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: dict[str, An
             preset = cand
         prev_preset = preset
 
-        stamp = str(s.get("stamp") or ("VERIFIED" if preset == "verdictStamp" else "CASE FILE")).strip().upper()
-        tag = str(s.get("tag") or f"FILE // {i + 1:02d}").strip().upper()
         headline = str(s.get("headline") or line_obj["display"]).strip()[:44].upper()
-        subline = str(s.get("subline") or row_info["category"]).strip()[:80]
-        s_data = s.get("data") if isinstance(s.get("data"), dict) else {}
         norm_shots.append({
             "lineIndex": i,
             "preset": preset,
-            "stamp": stamp,
-            "tag": tag,
             "headline": headline,
-            "subline": subline,
-            "data": s_data,
         })
 
     topic = str(parsed.get("topic") or row_info["topic"]).strip()
@@ -611,9 +568,15 @@ def generate_script_with_gemini(row_info: dict[str, Any]) -> dict[str, Any]:
                 err_msg = f"{model_name} attempt {attempt}: {err_str}"
                 errors.append(err_msg)
                 print(f"[gemini] Warning: {err_msg}", file=sys.stderr)
-                if "404" in err_str or "NOT_FOUND" in err_str:
+                lower_err = err_str.lower()
+                if "404" in err_str or "not_found" in lower_err or "not found" in lower_err:
                     break
-                time.sleep(2 * attempt)
+                if any(tok in lower_err for tok in ("503", "unavailable", "overloaded", "429", "resource_exhausted")):
+                    if attempt == 1:
+                        time.sleep(1.5)
+                        continue
+                    break
+                time.sleep(1.5 * attempt)
 
     print("[gemini] All Gemini models unavailable; using deterministic fallback script.", file=sys.stderr)
     fb = build_fallback_script(row_info)
@@ -742,7 +705,7 @@ def main() -> int:
             "--thumb",
             str(THUMB_JPG_PATH),
         ],
-        "Archive & Map 2D Canvas compositor & FFmpeg encode",
+        "Clean Scene Cinema 2D Canvas compositor & FFmpeg encode",
     )
 
     if dry_run:
@@ -765,7 +728,7 @@ def main() -> int:
             "url": watch_url,
             "privacy_status": privacy_status,
             "published_at_ist": published_at_ist,
-            "published_at_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "published_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "dry_run": False,
         })
         save_published_log(published_entries)
