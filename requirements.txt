@@ -1,3 +1,4 @@
+# Path: requirements.txt
 edge-tts>=7.2.7
 google-genai>=1.10.0
 google-api-python-client>=2.160.0
@@ -5,3 +6,4 @@ google-auth>=2.38.0
 google-auth-oauthlib>=1.2.1
 python-dotenv>=1.0.1
 tzdata>=2024.1
+Pillow>=10.4.0
