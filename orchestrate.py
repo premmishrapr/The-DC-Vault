@@ -177,7 +177,9 @@ def fetch_target_topic_row(sheets_svc, sheet_id: str, sr_no_override: str) -> di
     cat_col = col_idx("category / region", "category", "genre", "type")
     year_col = col_idx("year", "era", "date", "period")
     status_col = col_idx("status", "state")
-    notes_col = col_idx("video hook / angle", "core mystery / operation", "key twist & verified outcome", "notes", "angle", "hook", "summary", "context", "details")
+    mystery_col = col_idx("core mystery / operation", "mystery", "operation", "summary")
+    twist_col = col_idx("key twist & verified outcome", "twist", "outcome", "finding")
+    hook_col = col_idx("video hook / angle", "notes", "angle", "hook", "context", "details")
     vid_col = col_idx("youtube_id", "video_id", "youtube id", "video id")
     url_col = col_idx("youtube_url", "video_url", "youtube url", "url")
     pub_col = col_idx("published_at", "published at", "published_date")
@@ -216,6 +218,19 @@ def fetch_target_topic_row(sheets_svc, sheet_id: str, sr_no_override: str) -> di
             raise RuntimeError(f"No matching row found for SR_NO='{target_sr}' in '{tab_name}'.")
         raise RuntimeError(f"No Pending topic row found in '{tab_name}'.")
 
+    mystery_txt = cell(row=chosen_row, idx=mystery_col)
+    twist_txt = cell(row=chosen_row, idx=twist_col)
+    hook_txt = cell(row=chosen_row, idx=hook_col)
+
+    combined_notes_parts = []
+    if hook_txt:
+        combined_notes_parts.append(f"Hook/Angle: {hook_txt}")
+    if mystery_txt:
+        combined_notes_parts.append(f"Core Mystery/Facts: {mystery_txt}")
+    if twist_txt:
+        combined_notes_parts.append(f"Verified Twist/Outcome: {twist_txt}")
+    combined_notes = " | ".join(combined_notes_parts)
+
     return {
         "sheet_id": sheet_id,
         "tab_name": tab_name,
@@ -225,7 +240,10 @@ def fetch_target_topic_row(sheets_svc, sheet_id: str, sr_no_override: str) -> di
         "category": cell(chosen_row, cat_col) or "Dark History & Geopolitics",
         "year": cell(chosen_row, year_col) or "Classified Archive",
         "status": cell(chosen_row, status_col) or "Pending",
-        "notes": cell(chosen_row, notes_col),
+        "mystery": mystery_txt,
+        "twist": twist_txt,
+        "hook": hook_txt,
+        "notes": combined_notes,
         "cols": {
             "status": status_col,
             "video_id": vid_col,
@@ -294,25 +312,39 @@ def build_gemini_prompt(row_info: dict[str, Any]) -> str:
     topic = row_info["topic"]
     category = row_info["category"]
     year = row_info["year"]
-    notes = row_info["notes"]
+    mystery = row_info.get("mystery") or ""
+    twist = row_info.get("twist") or ""
+    hook = row_info.get("hook") or ""
+    notes = row_info.get("notes") or ""
 
-    return f"""You are the lead documentary scriptwriter & visual director for "The Redacted Files", a high-retention 9:16 YouTube Shorts channel covering dark history, covert operations, unsolved mysteries, and geopolitics.
+    return f"""You are the lead investigative documentary scriptwriter & visual director for "The Redacted Files", a high-retention 9:16 YouTube Shorts channel.
 
-Topic: {topic}
-Category: {category}
-Time Period / Year: {year}
-Editorial Notes / Angle: {notes or "Uncover the hidden turning point, documented facts, and lingering mystery."}
+Case / Topic: {topic}
+Category & Region: {category}
+Year / Period: {year}
+Hook / Angle: {hook or "Lead with the sharpest specific anomaly or turning point."}
+Core Mystery / Facts: {mystery or "Documented facts and core anomaly."}
+Verified Twist / Outcome: {twist or notes or "What evidence or later investigation revealed."}
 
-Write a razor-sharp narration script designed to run ~26 to 31 seconds when spoken briskly (~70 to 84 words total across 5 to 6 short lines).
+Write a tight, fact-packed narration script (~26 to 31 seconds spoken briskly, ~72 to 86 words across 5 to 6 lines).
 
-Rules for narration lines:
-- Line 0 MUST be a scroll-stopping hook (6-10 words) that creates immediate curiosity or tension in the first 2 seconds.
-- Each line should be 1 crisp sentence (roughly 11-15 words) that sounds natural when read aloud by a documentary narrator.
-- Do NOT put hashtags or stage directions inside spoken text.
-- End with a punchy final line that lands before the 32-second mark.
+CRITICAL DETAILING RULES:
+- Every single line MUST carry concrete historical, geographic, forensic, or documented facts (real places, dates/centuries, numbers, names/documents, or physical evidence).
+- STRICTLY BAN vague filler lines like "the biggest question still remains", "nobody expected what happened next", "nothing ends cleanly", or generic clichés.
+- Line 0 MUST be a specific, high-curiosity hook (7-12 words) anchored in a real fact or anomaly from this case.
+- Line 1 MUST ground the exact setting, region/altitude/location, and year/era.
+- Middle lines MUST state exact evidence, mechanisms, documents, or investigations.
+- Final line MUST state the verified finding, scientific/historical twist, or concrete unresolved record.
 
-Also design a matching `shots` array with one entry per line (`lineIndex` 0..N-1). Rotate across different visual presets so no two adjacent lines look repetitive:
-"dossierOpen", "warRoomBrief", "mapStrike", "timelineShift", "evidenceSplit", "verdictStamp".
+VISUAL ALIGNMENT RULES:
+- Choose `preset` for each shot to match what that line is actually talking about:
+  - `mapStrike`: locations, coordinates, routes, terrain, borders, or geography
+  - `dossierOpen`: official documents, memos, logs, records, or archival filings
+  - `evidenceSplit`: comparing two claims, theories, accounts, or before vs. after evidence
+  - `timelineShift`: sequence of events, dates, centuries, or chronological shifts
+  - `warRoomBrief`: operational overview, strategic context, or field conditions
+  - `verdictStamp`: verified conclusion, forensic/historical twist, or final record
+- Populate `data` in EVERY shot with concise, real facts from that beat so overlays match the narration.
 
 Return ONLY valid JSON matching this schema:
 {{
@@ -321,14 +353,14 @@ Return ONLY valid JSON matching this schema:
   "category": "{category}",
   "year": "{year}",
   "coverLineIndex": 0,
-  "youtube_title": "Punchy YouTube Short title under 85 chars with #shorts",
-  "youtube_description": "2-3 sentence documentary description + #shorts #history #mystery",
-  "tags": ["redacted files", "dark history", "mystery", "geopolitics", "shorts"],
+  "youtube_title": "Specific high-retention title under 85 chars with #shorts",
+  "youtube_description": "Fact-rich 2-sentence summary of {topic} ({year}) + #shorts #history #mystery",
+  "tags": ["the redacted files", "dark history", "mystery", "investigation", "shorts"],
   "lines": [
     {{
-      "text": "Spoken line text here.",
-      "display": "Optional punchier display caption (or same as text)",
-      "pause_after": 0.06
+      "text": "Specific factual line here.",
+      "display": "Specific factual caption here.",
+      "pause_after": 0.05
     }}
   ],
   "shots": [
@@ -337,19 +369,19 @@ Return ONLY valid JSON matching this schema:
       "preset": "mapStrike",
       "stamp": "CASE FILE",
       "tag": "FILE // 01",
-      "headline": "SHORT UPPERCASE HEADLINE",
-      "subline": "Brief context line",
+      "headline": "SPECIFIC FACT HEADLINE",
+      "subline": "Specific fact subline",
       "data": {{
         "date": "{year}",
-        "location": "Key location or archive source",
-        "coords": "Optional coordinates or sector",
-        "bearing": "Optional status/vector",
-        "leftTitle": "CLAIM",
-        "leftPoints": ["Official narrative point"],
-        "rightTitle": "RECORD",
-        "rightPoints": ["Declassified or conflicting detail"],
-        "status": "STATUS LABEL",
-        "finding": "Key takeaway for verdictStamp"
+        "location": "Specific location from this beat",
+        "coords": "Specific coordinates or elevation/sector",
+        "bearing": "Specific beat focus",
+        "leftTitle": "FIRST RECORD",
+        "leftPoints": ["Specific fact 1"],
+        "rightTitle": "SECOND RECORD",
+        "rightPoints": ["Specific fact 2"],
+        "status": "VERIFIED / DISPUTED",
+        "finding": "Specific verified detail for this beat"
       }}
     }}
   ]
@@ -358,47 +390,42 @@ Return ONLY valid JSON matching this schema:
 
 
 def build_fallback_script(row_info: dict[str, Any]) -> dict[str, Any]:
-    """Deterministic ~28s documentary script when external LLM models are unavailable."""
+    """Deterministic fact-anchored ~28s script when LLM models are unavailable."""
     topic = row_info["topic"]
     category = row_info["category"]
     year = row_info["year"]
-    notes = row_info["notes"] or "Official records left critical gaps that only later files exposed."
+    mystery = row_info.get("mystery") or f"Documented anomalies surrounding {topic} in {year}."
+    twist = row_info.get("twist") or f"Later records and analysis revised earlier assumptions about {topic}."
+    hook = row_info.get("hook") or f"Inside {topic} ({year}): what the record actually shows."
 
-    hook_line = notes if 25 <= len(notes) <= 85 else f"What really happened behind {topic} stayed hidden for decades."
     raw_lines = [
-        hook_line,
-        f"In {year}, this {category} case triggered a major turning point.",
-        "Public statements gave a neat version while key facts stayed sealed.",
-        "Later files and investigations exposed details nobody expected.",
-        "Even today, the central mystery still refuses a clean answer.",
+        hook[:95],
+        f"Set in {category} around {year}, {topic} centers on concrete documented records.",
+        mystery[:110],
+        twist[:110],
+        f"Archival files on {topic} ({year}) remain a key reference in {category}.",
     ]
-    presets = [
-        "mapStrike",
-        "dossierOpen",
-        "evidenceSplit",
-        "timelineShift",
-        "verdictStamp",
-    ]
+    presets = ["mapStrike", "dossierOpen", "evidenceSplit", "timelineShift", "verdictStamp"]
     lines_out = [{"text": ln, "display": ln, "pause_after": 0.05} for ln in raw_lines]
     shots_out = [
         {
             "lineIndex": i,
             "preset": presets[i % len(presets)],
-            "stamp": "DECLASSIFIED" if i == len(raw_lines) - 1 else "CASE FILE",
-            "tag": f"CASE // {i + 1:02d}",
-            "headline": topic[:40].upper(),
+            "stamp": "VERIFIED" if i == len(raw_lines) - 1 else "CASE FILE",
+            "tag": f"FILE // {i + 1:02d}",
+            "headline": raw_lines[i][:42].upper(),
             "subline": f"{year} • {category}",
             "data": {
                 "date": year,
                 "location": category,
-                "coords": "38.9072° N, 77.0369° W",
-                "bearing": "ARCHIVE TRACE",
-                "leftTitle": "OFFICIAL STORY",
-                "leftPoints": ["Initial public briefing"],
-                "rightTitle": "FILE RECORD",
-                "rightPoints": ["Unanswered contradictions"],
-                "status": "OPEN ARCHIVE",
-                "finding": "Key details remain contested in public records.",
+                "coords": f"REF // {year}",
+                "bearing": topic[:26].upper(),
+                "leftTitle": "EARLY ACCOUNT",
+                "leftPoints": [mystery[:68]],
+                "rightTitle": "VERIFIED RECORD",
+                "rightPoints": [twist[:68]],
+                "status": f"ARCHIVE // {year}",
+                "finding": twist[:90],
             },
         }
         for i in range(len(raw_lines))
@@ -409,9 +436,9 @@ def build_fallback_script(row_info: dict[str, Any]) -> dict[str, Any]:
         "category": category,
         "year": year,
         "coverLineIndex": 0,
-        "youtube_title": f"{topic[:70]} #shorts",
-        "youtube_description": f"{topic} ({year}). {notes} #shorts #darkhistory #mystery",
-        "tags": ["the redacted files", "dark history", "mystery", "geopolitics", "shorts"],
+        "youtube_title": f"{topic[:68]} ({year}) #shorts",
+        "youtube_description": f"{topic} ({year}) in {category}. {twist} #shorts #history #mystery",
+        "tags": ["the redacted files", "dark history", "mystery", "investigation", "shorts"],
         "lines": lines_out,
         "shots": shots_out,
     }
@@ -474,13 +501,17 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: dict[str, An
         s = shots_by_idx.get(i) or {}
         preset = str(s.get("preset") or "").strip()
         if preset not in VALID_PRESETS or preset == prev_preset:
-            cand = "verdictStamp" if i == len(norm_lines) - 1 and prev_preset != "verdictStamp" else default_presets[i % len(default_presets)]
+            cand = (
+                "verdictStamp"
+                if i == len(norm_lines) - 1 and prev_preset != "verdictStamp"
+                else default_presets[i % len(default_presets)]
+            )
             if cand == prev_preset:
                 cand = next((p for p in default_presets if p != prev_preset), "dossierOpen")
             preset = cand
         prev_preset = preset
 
-        stamp = str(s.get("stamp") or ("DECLASSIFIED" if preset == "verdictStamp" else "CASE FILE")).strip().upper()
+        stamp = str(s.get("stamp") or ("VERIFIED" if preset == "verdictStamp" else "CASE FILE")).strip().upper()
         tag = str(s.get("tag") or f"FILE // {i + 1:02d}").strip().upper()
         headline = str(s.get("headline") or line_obj["display"]).strip()[:44].upper()
         subline = str(s.get("subline") or row_info["category"]).strip()[:80]
@@ -512,7 +543,7 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: dict[str, An
 
     tags = parsed.get("tags")
     if not isinstance(tags, list) or not tags:
-        tags = ["the redacted files", "dark history", "mystery", "geopolitics", "shorts"]
+        tags = ["the redacted files", "dark history", "mystery", "investigation", "shorts"]
     clean_tags = [str(t).strip()[:30] for t in tags if str(t).strip()][:15]
 
     cover_idx = parsed.get("coverLineIndex", 0)
@@ -558,7 +589,7 @@ def generate_script_with_gemini(row_info: dict[str, Any]) -> dict[str, Any]:
                     model=model_name,
                     contents=prompt,
                     config=genai_types.GenerateContentConfig(
-                        temperature=0.65,
+                        temperature=0.5,
                         response_mime_type="application/json",
                     ),
                 )
