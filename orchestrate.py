@@ -31,6 +31,7 @@ ROOT_DIR = Path(__file__).resolve().parent
 DATA_DIR = ROOT_DIR / "data"
 AUDIO_DIR = ROOT_DIR / "audio"
 OUTPUT_DIR = ROOT_DIR / "output"
+SHOTS_DIR = ROOT_DIR / "cache" / "episode_shots"
 PUBLISHED_PATH = ROOT_DIR / "published.json"
 
 SCRIPT_PATH = DATA_DIR / "script.json"
@@ -329,7 +330,7 @@ Hook / Angle: {hook or "Lead with the sharpest specific anomaly or turning point
 Core Mystery / Facts: {mystery or "Documented facts and core anomaly."}
 Verified Twist / Outcome: {twist or notes or "What evidence or later investigation revealed."}
 
-Write a tight, fact-packed narration script targeting ~25 to 30 seconds when spoken briskly (~74 to 88 words across 5 or 6 crisp lines). You MUST write at least 5 lines and at least 70 words so the Short has a complete beginning, middle, and ending.
+Write a tight, fact-packed narration script targeting ~25 to 30 seconds when spoken briskly (~74 to 88 words across 5 or 6 crisp lines). You MUST write at least 5 lines and at least 70 words.
 
 CRITICAL DETAILING RULES:
 - Every single line MUST carry concrete historical, geographic, forensic, or documented facts (real places, dates/centuries, numbers, names/documents, or physical evidence).
@@ -338,6 +339,7 @@ CRITICAL DETAILING RULES:
 - Line 1 MUST ground the exact setting, region/altitude/location, and year/era.
 - Middle lines MUST state exact evidence, mechanisms, documents, or investigations.
 - Final line MUST state the verified finding, scientific/historical twist, or concrete unresolved record.
+- For EVERY shot, write a detailed `visual_prompt` describing a specific, distinct real-world scene matching that exact line (setting, subjects/objects, atmosphere, camera angle, no text/watermarks) so no two lines repeat the same scene.
 
 Return ONLY valid JSON matching this schema:
 {{
@@ -360,7 +362,8 @@ Return ONLY valid JSON matching this schema:
     {{
       "lineIndex": 0,
       "preset": "mapStrike",
-      "headline": "SHORT FACT HEADLINE"
+      "headline": "SHORT FACT HEADLINE",
+      "visual_prompt": "Detailed scene description matching line 0, no text, no watermarks"
     }}
   ]
 }}
@@ -368,7 +371,7 @@ Return ONLY valid JSON matching this schema:
 
 
 def build_fallback_script(row_info: dict[str, Any]) -> dict[str, Any]:
-    """Deterministic ~27s fact-anchored script when LLM models are unavailable."""
+    """Deterministic ~27s fact-anchored script with distinct per-shot scene prompts."""
     topic = row_info["topic"]
     category = row_info["category"]
     year = row_info["year"]
@@ -384,12 +387,20 @@ def build_fallback_script(row_info: dict[str, Any]) -> dict[str, Any]:
         f"Today, {topic} ({year}) remains a closely studied record in {category}.",
     ]
     presets = ["mapStrike", "dossierOpen", "evidenceSplit", "timelineShift", "verdictStamp"]
+    scene_angles = [
+        f"Wide establishing scene of {category} landscape related to {topic}, moody documentary lighting",
+        f"Archival desk scene with vintage papers, brass compass, and map from {year} for {topic}",
+        f"Close-up investigation scene examining physical clues and field notes for {mystery[:60]}",
+        f"Dramatic atmospheric scene illustrating {twist[:60]} in {category}",
+        f"Dawn or twilight wide view over {category} terrain tied to {topic} ({year})",
+    ]
     lines_out = [{"text": ln, "display": ln, "pause_after": 0.05} for ln in raw_lines]
     shots_out = [
         {
             "lineIndex": i,
             "preset": presets[i % len(presets)],
             "headline": raw_lines[i][:42].upper(),
+            "visual_prompt": scene_angles[i % len(scene_angles)],
         }
         for i in range(len(raw_lines))
     ]
@@ -462,6 +473,9 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: dict[str, An
     default_presets = ["mapStrike", "dossierOpen", "evidenceSplit", "timelineShift", "warRoomBrief", "verdictStamp"]
     norm_shots: list[dict[str, Any]] = []
     prev_preset = ""
+    topic_val = str(parsed.get("topic") or row_info["topic"]).strip()
+    cat_val = str(parsed.get("category") or row_info["category"]).strip()
+
     for i, line_obj in enumerate(norm_lines):
         s = shots_by_idx.get(i) or {}
         preset = str(s.get("preset") or "").strip()
@@ -477,14 +491,18 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: dict[str, An
         prev_preset = preset
 
         headline = str(s.get("headline") or line_obj["display"]).strip()[:44].upper()
+        v_prompt = str(s.get("visual_prompt") or "").strip()
+        if not v_prompt:
+            v_prompt = f"Cinematic documentary scene for {topic_val} ({cat_val}): {line_obj['text']}"
         norm_shots.append({
             "lineIndex": i,
             "preset": preset,
             "headline": headline,
+            "visual_prompt": v_prompt,
         })
 
-    topic = str(parsed.get("topic") or row_info["topic"]).strip()
-    category = str(parsed.get("category") or row_info["category"]).strip()
+    topic = topic_val
+    category = cat_val
     year = str(parsed.get("year") or row_info["year"]).strip()
     case_id = str(parsed.get("case_id") or f"TRF-{str(row_info['sr_no']).zfill(3)}").strip()
 
@@ -631,12 +649,13 @@ def upload_short_to_youtube(youtube_svc, script_data: dict[str, Any], privacy_st
 
 
 def clean_working_artifacts() -> None:
-    for p in (DATA_DIR, AUDIO_DIR, OUTPUT_DIR):
+    for p in (DATA_DIR, AUDIO_DIR, OUTPUT_DIR, SHOTS_DIR):
         if p.exists():
             shutil.rmtree(p, ignore_errors=True)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    SHOTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def main() -> int:
@@ -692,6 +711,20 @@ def main() -> int:
 
     run_subprocess(
         [
+            "python",
+            str(ROOT_DIR / "scripts" / "generate_scene_shots.py"),
+            "--script",
+            str(SCRIPT_PATH),
+            "--lines",
+            str(LINES_PATH),
+            "--out-dir",
+            str(SHOTS_DIR),
+        ],
+        "Per-shot scene image generator",
+    )
+
+    run_subprocess(
+        [
             "node",
             str(ROOT_DIR / "render.mjs"),
             "--script",
@@ -700,12 +733,14 @@ def main() -> int:
             str(LINES_PATH),
             "--audio",
             str(MIX_PATH),
+            "--shots-dir",
+            str(SHOTS_DIR),
             "--out",
             str(SHORT_MP4_PATH),
             "--thumb",
             str(THUMB_JPG_PATH),
         ],
-        "Clean Scene Cinema 2D Canvas compositor & FFmpeg encode",
+        "Multi-Scene 2D Canvas compositor & FFmpeg encode",
     )
 
     if dry_run:
