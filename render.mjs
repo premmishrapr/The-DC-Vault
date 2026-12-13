@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Path: render.mjs
 /**
- * Fast 9:16 (1080x1920, 24 FPS) Case-File & Map compositor renderer.
- * Uses a single persistent Chromium instance + parallel page chunk workers
- * drawing on HTML5 2D Canvas over custom scene assets or cached SVG plates, piped to FFmpeg.
+ * Fast 9:16 (1080x1920, 24 FPS) Multi-Scene compositor renderer for The Redacted Files.
+ * Loads per-shot scene images from cache/episode_shots/shot_XX.jpg (with plate fallback)
+ * and renders smooth pan/zoom + captions piped to FFmpeg.
  */
 
 import fs from 'node:fs';
@@ -28,6 +28,7 @@ function parseCliArgs(argv) {
     script: path.resolve(__dirname, 'data/script.json'),
     lines: path.resolve(__dirname, 'data/lines.json'),
     audio: path.resolve(__dirname, 'audio/mix.m4a'),
+    shotsDir: path.resolve(__dirname, 'cache/episode_shots'),
     out: path.resolve(__dirname, 'output/short.mp4'),
     thumb: path.resolve(__dirname, 'output/thumbnail.jpg'),
     maxSeconds: null,
@@ -41,6 +42,7 @@ function parseCliArgs(argv) {
     if (arg === '--script' && argv[i + 1]) opts.script = path.resolve(argv[++i]);
     else if (arg === '--lines' && argv[i + 1]) opts.lines = path.resolve(argv[++i]);
     else if (arg === '--audio' && argv[i + 1]) opts.audio = path.resolve(argv[++i]);
+    else if (arg === '--shots-dir' && argv[i + 1]) opts.shotsDir = path.resolve(argv[++i]);
     else if (arg === '--out' && argv[i + 1]) opts.out = path.resolve(argv[++i]);
     else if (arg === '--thumb' && argv[i + 1]) opts.thumb = path.resolve(argv[++i]);
     else if (arg === '--max-seconds' && argv[i + 1]) opts.maxSeconds = Number(argv[++i]);
@@ -103,7 +105,7 @@ async function launchPersistentBrowser(executablePath) {
   }
 }
 
-function mimeTypeForPlate(filePath) {
+function mimeTypeForImage(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   if (ext === '.png') return 'image/png';
   if (ext === '.webp') return 'image/webp';
@@ -111,16 +113,39 @@ function mimeTypeForPlate(filePath) {
   return 'image/svg+xml';
 }
 
+function fileToDataUrl(filePath) {
+  const buf = fs.readFileSync(filePath);
+  const mime = mimeTypeForImage(filePath);
+  return `data:${mime};base64,${buf.toString('base64')}`;
+}
+
 function loadPlateDataUrls() {
   const platePaths = ensurePlatesCached(path.resolve(__dirname, 'cache/plates'));
   const result = {};
   for (const [name, filePath] of Object.entries(platePaths)) {
-    const buf = fs.readFileSync(filePath);
-    const mime = mimeTypeForPlate(filePath);
-    result[name] = `data:${mime};base64,${buf.toString('base64')}`;
-    console.log(`[render] Loaded plate '${name}' <- ${path.relative(__dirname, filePath)} (${mime})`);
+    result[name] = fileToDataUrl(filePath);
+    console.log(`[render] Loaded fallback plate '${name}' <- ${path.relative(__dirname, filePath)}`);
   }
   return result;
+}
+
+function loadShotDataUrls(shotsDir, expectedCount) {
+  const shotUrls = [];
+  if (!shotsDir || !fs.existsSync(shotsDir)) return shotUrls;
+
+  const files = fs
+    .readdirSync(shotsDir)
+    .filter((f) => /^shot_\d+\.(jpe?g|png|webp)$/i.test(f))
+    .sort();
+
+  for (const fname of files) {
+    const full = path.join(shotsDir, fname);
+    shotUrls.push(fileToDataUrl(full));
+  }
+  if (shotUrls.length > 0) {
+    console.log(`[render] Loaded ${shotUrls.length} generated shot scene(s) from ${path.relative(__dirname, shotsDir)} (expected=${expectedCount})`);
+  }
+  return shotUrls;
 }
 
 async function writeFrame(stream, buf) {
@@ -146,6 +171,7 @@ async function renderShardWorker({
   browser,
   compositorUrl,
   plateDataUrls,
+  shotDataUrls,
   scriptData,
   linesData,
   workerId,
@@ -161,7 +187,7 @@ async function renderShardWorker({
     await page.goto(compositorUrl, { waitUntil: 'load' });
     await page.evaluate(
       (payload) => window.initCompositor(payload),
-      { plateDataUrls, script: scriptData, lines: linesData }
+      { plateDataUrls, shotDataUrls, script: scriptData, lines: linesData }
     );
 
     const ff = spawn(
@@ -233,7 +259,13 @@ async function main() {
 
   const scriptData = JSON.parse(fs.readFileSync(opts.script, 'utf-8'));
   const linesData = JSON.parse(fs.readFileSync(opts.lines, 'utf-8'));
+  const expectedShots = Math.max(
+    (linesData.lines || []).length,
+    (scriptData.shots || []).length,
+    1
+  );
   const plateDataUrls = loadPlateDataUrls();
+  const shotDataUrls = loadShotDataUrls(opts.shotsDir, expectedShots);
   const compositorUrl = pathToFileURL(path.resolve(__dirname, 'compositor.html')).href;
 
   fs.mkdirSync(path.dirname(opts.out), { recursive: true });
@@ -252,7 +284,7 @@ async function main() {
       await coverPage.goto(compositorUrl, { waitUntil: 'load' });
       await coverPage.evaluate(
         (payload) => window.initCompositor(payload),
-        { plateDataUrls, script: scriptData, lines: linesData }
+        { plateDataUrls, shotDataUrls, script: scriptData, lines: linesData }
       );
 
       const coverB64 = await coverPage.evaluate((s) => window.renderCoverToJpeg(s), scriptData);
@@ -260,33 +292,13 @@ async function main() {
       console.log(
         `[render] Saved cover thumbnail: ${opts.thumb} (${Math.round(fs.statSync(opts.thumb).size / 1024)} KB)`
       );
-
-      if (opts.previewDir) {
-        fs.mkdirSync(opts.previewDir, { recursive: true });
-        const shots = scriptData.shots || scriptData.scenePlan || [];
-        const lines = linesData.lines || [];
-        const seen = new Set();
-        for (let i = 0; i < shots.length; i += 1) {
-          const preset = shots[i].preset;
-          if (!preset || seen.has(preset) || !lines[i]) continue;
-          seen.add(preset);
-          const sampleT = lines[i].start + Math.min(1.0, lines[i].duration * 0.55);
-          const b64 = await coverPage.evaluate(
-            (t, f) => window.renderFrameToJpeg(t, f),
-            sampleT,
-            Math.round(sampleT * FPS)
-          );
-          fs.writeFileSync(path.join(opts.previewDir, `${preset}.jpg`), Buffer.from(b64, 'base64'));
-        }
-        console.log(`[render] Saved preset previews to ${opts.previewDir}`);
-      }
     } finally {
       await coverPage.close();
     }
 
     if (opts.coverOnly) return;
 
-    const rawDur = Number(linesData.total_duration) || 30;
+    const rawDur = Number(linesData.total_duration) || 28;
     const renderDur = opts.maxSeconds ? Math.min(rawDur, opts.maxSeconds) : rawDur;
     const totalFrames = Math.max(1, Math.ceil(renderDur * FPS));
     const workerCount = totalFrames >= 48 ? Math.min(opts.workers, Math.floor(totalFrames / 24)) : 1;
@@ -318,6 +330,7 @@ async function main() {
             browser,
             compositorUrl,
             plateDataUrls,
+            shotDataUrls,
             scriptData,
             linesData,
             totalFrames,
