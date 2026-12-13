@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>The Redacted Files — Archive & Map Compositor</title>
+<title>The Redacted Files — Clean Scene Compositor</title>
 <style>
   html, body {
     margin: 0;
@@ -40,7 +40,6 @@
   };
 
   const FONT_IMPACT = '"Impact", "Arial Black", "Liberation Sans", sans-serif';
-  const FONT_SANS = '"Liberation Sans", "DejaVu Sans", Arial, sans-serif';
   const FONT_MONO = '"Liberation Mono", "DejaVu Sans Mono", Consolas, monospace';
 
   const canvas = document.getElementById('stage');
@@ -48,9 +47,8 @@
 
   let STATE = { script: {}, lines: {} };
   let PLATES = {};
-  let VIGNETTE_OVERLAY = null;
-  let GRAIN_PATTERN = null;
-  let SIGNAL_DOTS = [];
+  let EDGE_FADE = null;
+  let AMBIENT_MOTES = [];
 
   function mulberry32(seed) {
     let a = seed >>> 0;
@@ -67,18 +65,6 @@
     return v < 0 ? 0 : v > 1 ? 1 : v;
   }
 
-  function easeOutCubic(t) {
-    const x = clamp01(t);
-    return 1 - Math.pow(1 - x, 3);
-  }
-
-  function easeOutBack(t) {
-    const x = clamp01(t);
-    const c1 = 1.70158;
-    const c3 = c1 + 1;
-    return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
-  }
-
   function loadImage(src) {
     return new Promise((resolve) => {
       const img = new Image();
@@ -88,59 +74,36 @@
     });
   }
 
-  function buildStaticOverlays() {
+  function buildEdgeFade() {
     const ov = document.createElement('canvas');
     ov.width = W;
     ov.height = H;
     const octx = ov.getContext('2d');
 
-    const vig = octx.createRadialGradient(W * 0.5, H * 0.44, 340, W * 0.5, H * 0.48, 1280);
-    vig.addColorStop(0, 'rgba(9, 18, 32, 0)');
-    vig.addColorStop(0.7, 'rgba(9, 18, 32, 0.14)');
-    vig.addColorStop(1, 'rgba(5, 11, 20, 0.58)');
-    octx.fillStyle = vig;
-    octx.fillRect(0, 0, W, H);
-
-    const topGrad = octx.createLinearGradient(0, 0, 0, 360);
-    topGrad.addColorStop(0, 'rgba(7, 15, 28, 0.84)');
-    topGrad.addColorStop(1, 'rgba(7, 15, 28, 0)');
+    const topGrad = octx.createLinearGradient(0, 0, 0, 260);
+    topGrad.addColorStop(0, 'rgba(6, 13, 24, 0.72)');
+    topGrad.addColorStop(1, 'rgba(6, 13, 24, 0)');
     octx.fillStyle = topGrad;
-    octx.fillRect(0, 0, W, 360);
+    octx.fillRect(0, 0, W, 260);
 
-    const botGrad = octx.createLinearGradient(0, 1210, 0, H);
-    botGrad.addColorStop(0, 'rgba(7, 15, 28, 0)');
-    botGrad.addColorStop(0.45, 'rgba(7, 15, 28, 0.72)');
-    botGrad.addColorStop(1, 'rgba(5, 11, 20, 0.90)');
+    const botGrad = octx.createLinearGradient(0, 1280, 0, H);
+    botGrad.addColorStop(0, 'rgba(6, 13, 24, 0)');
+    botGrad.addColorStop(0.55, 'rgba(6, 13, 24, 0.52)');
+    botGrad.addColorStop(1, 'rgba(6, 13, 24, 0.78)');
     octx.fillStyle = botGrad;
-    octx.fillRect(0, 1210, W, H - 1210);
+    octx.fillRect(0, 1280, W, H - 1280);
 
-    VIGNETTE_OVERLAY = ov;
+    EDGE_FADE = ov;
 
-    const gc = document.createElement('canvas');
-    gc.width = 200;
-    gc.height = 200;
-    const gctx = gc.getContext('2d');
-    const imgData = gctx.createImageData(200, 200);
-    const rand = mulberry32(7788);
-    for (let i = 0; i < imgData.data.length; i += 4) {
-      const v = (rand() * 255) | 0;
-      imgData.data[i] = v;
-      imgData.data[i + 1] = v;
-      imgData.data[i + 2] = v;
-      imgData.data[i + 3] = 5;
-    }
-    gctx.putImageData(imgData, 0, 0);
-    GRAIN_PATTERN = ctx.createPattern(gc, 'repeat');
-
-    const pRand = mulberry32(3091);
-    SIGNAL_DOTS = Array.from({ length: 22 }, () => ({
-      x: 70 + pRand() * (W - 140),
-      y: 260 + pRand() * 920,
-      r: 2.0 + pRand() * 2.6,
-      vx: (pRand() - 0.5) * 18,
-      vy: -10 - pRand() * 18,
-      alpha: 0.22 + pRand() * 0.35,
-      accent: pRand() > 0.45 ? '#f59e0b' : '#38bdf8',
+    const rand = mulberry32(4242);
+    AMBIENT_MOTES = Array.from({ length: 18 }, () => ({
+      x: 80 + rand() * (W - 160),
+      y: 280 + rand() * 880,
+      r: 2 + rand() * 3,
+      vx: (rand() - 0.5) * 14,
+      vy: -8 - rand() * 14,
+      alpha: 0.25 + rand() * 0.35,
+      color: rand() > 0.5 ? '#fde68a' : '#bae6fd',
     }));
   }
 
@@ -161,34 +124,6 @@
     return rows;
   }
 
-  function drawStampBadge(text, cx, cy, angleDeg, scale, isGold) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate((angleDeg * Math.PI) / 180);
-    ctx.scale(scale, scale);
-
-    const borderCol = isGold ? '#f59e0b' : '#38bdf8';
-    const bgCol = isGold ? 'rgba(146, 64, 14, 0.85)' : 'rgba(3, 105, 161, 0.85)';
-
-    ctx.font = `900 32px ${FONT_IMPACT}`;
-    const metrics = ctx.measureText(text);
-    const bw = Math.max(205, metrics.width + 38);
-    const bh = 56;
-
-    ctx.fillStyle = bgCol;
-    ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
-
-    ctx.strokeStyle = borderCol;
-    ctx.lineWidth = 3.5;
-    ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, 0, 2);
-    ctx.restore();
-  }
-
   function getShots() {
     const lines = STATE.lines.lines || [];
     const total = Number(STATE.lines.total_duration) || 30;
@@ -200,12 +135,8 @@
           index: 0,
           start: 0,
           end: total,
-          preset: 'mapStrike',
-          stamp: 'CASE FILE',
-          tag: 'ARCHIVE // 001',
+          preset: 'warRoomBrief',
           headline: STATE.script.topic || 'THE REDACTED FILES',
-          subline: STATE.script.category || 'INVESTIGATIVE ARCHIVE',
-          data: {},
         },
       ];
     }
@@ -219,189 +150,38 @@
         start: i === 0 ? 0 : line.start,
         end: nextLine ? nextLine.start : total,
         preset,
-        stamp: String(s.stamp || (preset === 'verdictStamp' ? 'DECLASSIFIED' : 'CASE FILE')).toUpperCase(),
-        tag: String(s.tag || `CASE // ${i + 1}`).toUpperCase(),
         headline: String(s.headline || line.text).slice(0, 44).toUpperCase(),
-        subline: String(s.subline || STATE.script.category || 'DOCUMENTARY ARCHIVE'),
-        data: s.data || {},
         line,
       };
     });
   }
 
-  function drawTopHookHeader(shot, t, totalDuration) {
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(54, 72, 6, 42);
-
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.font = `700 18px ${FONT_MONO}`;
-    ctx.fillStyle = '#fde68a';
-    ctx.fillText(`THE REDACTED FILES // ${shot.tag.slice(0, 24)}`, 72, 93);
-
-    ctx.textAlign = 'right';
-    ctx.font = `700 17px ${FONT_MONO}`;
-    ctx.fillStyle = '#7dd3fc';
-    ctx.fillText(`${Math.max(0, Math.ceil(totalDuration - t))}S LEFT`, 1026, 93);
-
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-    ctx.fillRect(54, 124, 972, 4);
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(54, 124, 972 * clamp01(t / totalDuration), 4);
+  function drawMinimalHeader(shot, t, totalDuration) {
+    ctx.save();
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(56, 76, 968 * clamp01(t / totalDuration), 4);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.font = `900 46px ${FONT_IMPACT}`;
-    const hLines = wrapTextLines(ctx, shot.headline, 660).slice(0, 2);
+    ctx.font = `900 48px ${FONT_IMPACT}`;
+    const hLines = wrapTextLines(ctx, shot.headline, 968).slice(0, 2);
     hLines.forEach((hl, i) => {
-      const hy = 144 + i * 50;
-      ctx.fillStyle = '#040914';
-      ctx.fillText(hl, 57, hy + 3);
-      ctx.fillStyle = i === hLines.length - 1 ? '#fbbf24' : '#ffffff';
-      ctx.fillText(hl, 54, hy);
+      const hy = 98 + i * 54;
+      ctx.fillStyle = 'rgba(4, 10, 20, 0.85)';
+      ctx.fillText(hl, 59, hy + 4);
+      ctx.fillStyle = i === hLines.length - 1 ? '#fde047' : '#ffffff';
+      ctx.fillText(hl, 56, hy);
     });
+    ctx.restore();
   }
 
-  function drawPresetVisualOverlay(shot, p, t) {
-    const d = shot.data || {};
-    const prog = easeOutCubic(p);
-
-    if (shot.preset === 'mapStrike') {
-      const cx = 540;
-      const cy = 760;
-      const r = 135;
-      ctx.save();
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.stroke();
-
-      const sweep = ((t * 140) % 360) * (Math.PI / 180);
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 3.5;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Math.cos(sweep) * r, cy + Math.sin(sweep) * r);
-      ctx.stroke();
-
-      ctx.fillStyle = 'rgba(10, 24, 42, 0.86)';
-      ctx.fillRect(64, 1132, 952, 46);
-      ctx.font = `700 18px ${FONT_MONO}`;
-      ctx.fillStyle = '#fbbf24';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`SECTOR // ${String(d.coords || shot.subline).slice(0, 38)}`, 84, 1155);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#7dd3fc';
-      ctx.fillText(String(d.bearing || 'ROUTE MAPPED').slice(0, 26), 996, 1155);
-      ctx.restore();
-    } else if (shot.preset === 'evidenceSplit') {
-      ctx.save();
-      ctx.fillStyle = 'rgba(12, 34, 58, 0.86)';
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2;
-      ctx.fillRect(64, 1025, 455, 134);
-      ctx.strokeRect(64, 1025, 455, 134);
-
-      ctx.fillStyle = 'rgba(42, 28, 12, 0.86)';
-      ctx.strokeStyle = '#f59e0b';
-      ctx.fillRect(561, 1025, 455, 134);
-      ctx.strokeRect(561, 1025, 455, 134);
-
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.font = `700 16px ${FONT_MONO}`;
-      ctx.fillStyle = '#7dd3fc';
-      ctx.fillText(String(d.leftTitle || 'OFFICIAL RECORD').slice(0, 24), 82, 1040);
-      ctx.font = `700 20px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffffff';
-      wrapTextLines(ctx, (d.leftPoints && d.leftPoints[0]) || shot.subline, 418)
-        .slice(0, 2)
-        .forEach((ln, i) => {
-          ctx.fillText(ln, 82, 1068 + i * 28);
-        });
-
-      ctx.font = `700 16px ${FONT_MONO}`;
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillText(String(d.rightTitle || 'KEY DISCOVERY').slice(0, 24), 579, 1040);
-      ctx.font = `700 20px ${FONT_SANS}`;
-      ctx.fillStyle = '#fef3c7';
-      wrapTextLines(ctx, (d.rightPoints && d.rightPoints[0]) || shot.headline, 418)
-        .slice(0, 2)
-        .forEach((ln, i) => {
-          ctx.fillText(ln, 579, 1068 + i * 28);
-        });
-      ctx.restore();
-    } else if (shot.preset === 'verdictStamp') {
-      const reveal = easeOutCubic(Math.min(1, p * 2.5 + 0.35));
-      ctx.save();
-      ctx.globalAlpha = reveal;
-      ctx.fillStyle = 'rgba(11, 24, 42, 0.88)';
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 2;
-      ctx.fillRect(64, 1040, 952, 118);
-      ctx.strokeRect(64, 1040, 952, 118);
-
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.font = `700 16px ${FONT_MONO}`;
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillText(String(d.status || 'ARCHIVE SUMMARY').slice(0, 40), 86, 1055);
-      ctx.font = `700 23px ${FONT_SANS}`;
-      ctx.fillStyle = '#ffffff';
-      wrapTextLines(ctx, d.finding || shot.subline, 908)
-        .slice(0, 2)
-        .forEach((ln, i) => {
-          ctx.fillText(ln, 86, 1083 + i * 30);
-        });
-      ctx.restore();
-    } else {
-      ctx.save();
-      ctx.fillStyle = 'rgba(10, 22, 38, 0.84)';
-      ctx.fillRect(64, 1122, 952, 42);
-      ctx.fillStyle = '#f59e0b';
-      ctx.fillRect(64, 1122, 6, 42);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(70, 1161, 946 * prog, 3);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.font = `700 17px ${FONT_MONO}`;
-      ctx.fillStyle = '#f1f5f9';
-      ctx.fillText(
-        `${String(d.date || STATE.script.year || 'ARCHIVE').toUpperCase()}  //  ${String(
-          d.location || shot.subline
-        )
-          .toUpperCase()
-          .slice(0, 46)}`,
-        84,
-        1143
-      );
-      ctx.restore();
-    }
-  }
-
-  function drawCaptions(t) {
+  function drawFramelessCaptions(t) {
     const lines = STATE.lines.lines || [];
     let activeLine = lines.find((l) => t >= l.start && t < l.end + 0.25);
     if (!activeLine) {
       activeLine = [...lines].reverse().find((l) => t >= l.start) || lines[0];
     }
     if (!activeLine) return;
-
-    const boxX = 52;
-    const boxY = 1235;
-    const boxW = 976;
-    const boxH = 275;
-
-    ctx.save();
-    ctx.fillStyle = 'rgba(8, 17, 31, 0.88)';
-    ctx.fillRect(boxX, boxY, boxW, boxH);
-    ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(boxX, boxY, boxW, boxH);
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(boxX, boxY + boxH - 5, boxW, 5);
 
     const words =
       activeLine.words && activeLine.words.length
@@ -419,16 +199,18 @@
     const chunkStart = Math.floor(activeIdx / chunkSize) * chunkSize;
     const chunk = words.slice(chunkStart, chunkStart + chunkSize);
 
-    ctx.font = `900 58px ${FONT_IMPACT}`;
-    const spaceW = 22;
+    const maxW = 960;
+    ctx.save();
+    ctx.font = `900 62px ${FONT_IMPACT}`;
+    const spaceW = 24;
     const rows = [];
     let curRow = [];
     let curWidth = 0;
 
     chunk.forEach((w, idx) => {
       const label = String(w.word || '').toUpperCase();
-      const tw = ctx.measureText(label).width + 20;
-      if (curRow.length && curWidth + spaceW + tw > boxW - 56) {
+      const tw = ctx.measureText(label).width + 16;
+      if (curRow.length && curWidth + spaceW + tw > maxW) {
         rows.push({ items: curRow, width: curWidth });
         curRow = [{ label, tw, globalIdx: chunkStart + idx, w }];
         curWidth = tw;
@@ -439,34 +221,37 @@
     });
     if (curRow.length) rows.push({ items: curRow, width: curWidth });
 
-    const startY = boxY + (boxH - rows.length * 82) / 2 + 40;
+    const baseY = 1320;
     rows.forEach((row, rIdx) => {
-      let rx = boxX + (boxW - row.width) / 2;
-      const ry = startY + rIdx * 82;
+      let rx = (W - row.width) / 2;
+      const ry = baseY + rIdx * 86;
       row.items.forEach((item) => {
         const isAct = item.globalIdx === activeIdx && t >= item.w.start - 0.04;
         const isSpoken = item.globalIdx < activeIdx;
 
-        if (isAct) {
-          ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
-          ctx.fillRect(rx - 4, ry - 36, item.tw + 8, 72);
-        }
-
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#040914';
-        ctx.fillText(item.label, rx + 13, ry + 3);
-        ctx.fillStyle = isAct ? '#FACC15' : isSpoken ? '#E2E8F0' : '#FFFFFF';
-        ctx.fillText(item.label, rx + 10, ry);
+        ctx.lineWidth = 8;
+        ctx.strokeStyle = 'rgba(4, 10, 20, 0.92)';
+        ctx.strokeText(item.label, rx + 8, ry + 3);
+
+        ctx.fillStyle = isAct ? '#fde047' : isSpoken ? '#e2e8f0' : '#ffffff';
+        ctx.fillText(item.label, rx + 8, ry);
         rx += item.tw + spaceW;
       });
     });
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.font = `700 18px ${FONT_MONO}`;
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+    ctx.fillText(`THE REDACTED FILES  •  ${String(STATE.script.year || 'ARCHIVE').toUpperCase()}`, W / 2, 1815);
     ctx.restore();
   }
 
   window.initCompositor = async function ({ plateDataUrls, script, lines }) {
     STATE = { script: script || {}, lines: lines || {} };
-    buildStaticOverlays();
+    buildEdgeFade();
     PLATES = {};
     for (const [name, dataUrl] of Object.entries(plateDataUrls || {})) {
       const img = await loadImage(dataUrl);
@@ -480,9 +265,8 @@
     }
   };
 
-  window.renderFrameToJpeg = function (tSec, frameIdx) {
+  window.renderFrameToJpeg = function (tSec) {
     const t = Math.max(0, Number(tSec) || 0);
-    const f = Number(frameIdx) || Math.round(t * 24);
     const total = Number(STATE.lines.total_duration) || 30;
 
     const shots = getShots();
@@ -493,61 +277,37 @@
     ctx.fillStyle = '#091220';
     ctx.fillRect(0, 0, W, H);
 
-    const plateName = PLATE_MAP[activeShot.preset] || 'dossier_desk';
+    const plateName = PLATE_MAP[activeShot.preset] || 'war_room_brief';
     const plate = PLATES[plateName];
     if (plate) {
-      const zoom = 1.03 + p * 0.10;
+      const zoom = 1.04 + p * 0.12;
       const dir = activeShot.index % 2 === 0 ? 1 : -1;
-      const panX = dir * (p - 0.5) * 64;
-      const panY = (0.5 - p) * 44;
+      const panX = dir * (p - 0.5) * 72;
+      const panY = (0.5 - p) * 46;
 
       ctx.save();
-      ctx.translate(W / 2 + panX, H / 2 + panY);
+      ctx.translate(W / 2 + panX, H / 2 - 40 + panY);
       ctx.scale(zoom, zoom);
       ctx.drawImage(plate, -plate.width / 2, -plate.height / 2);
       ctx.restore();
     }
 
-    if (VIGNETTE_OVERLAY) ctx.drawImage(VIGNETTE_OVERLAY, 0, 0);
-
-    SIGNAL_DOTS.forEach((pt) => {
-      const dx = (((pt.x + pt.vx * t - 70) % (W - 140)) + (W - 140)) % (W - 140) + 70;
-      const dy = (((pt.y + pt.vy * t - 260) % 920) + 920) % 920 + 260;
+    AMBIENT_MOTES.forEach((pt) => {
+      const dx = (((pt.x + pt.vx * t - 80) % (W - 160)) + (W - 160)) % (W - 160) + 80;
+      const dy = (((pt.y + pt.vy * t - 280) % 880) + 880) % 880 + 280;
       ctx.save();
       ctx.globalAlpha = pt.alpha;
-      ctx.fillStyle = pt.accent;
+      ctx.fillStyle = pt.color;
       ctx.beginPath();
       ctx.arc(dx, dy, pt.r, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     });
 
-    if (GRAIN_PATTERN) {
-      const gx = (f * 53) % 200;
-      const gy = (f * 79) % 200;
-      ctx.save();
-      ctx.translate(-gx, -gy);
-      ctx.fillStyle = GRAIN_PATTERN;
-      ctx.fillRect(gx, gy, W, H);
-      ctx.restore();
-    }
+    if (EDGE_FADE) ctx.drawImage(EDGE_FADE, 0, 0);
 
-    drawTopHookHeader(activeShot, t, total);
-    drawPresetVisualOverlay(activeShot, p, t);
-
-    const stampScale = 1.65 - 0.65 * easeOutBack(Math.min(1, p * 5));
-    drawStampBadge(activeShot.stamp, 865, 205, -6, stampScale, activeShot.stamp.includes('DECLASS'));
-
-    drawCaptions(t);
-
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'bottom';
-    ctx.font = `700 16px ${FONT_MONO}`;
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.8)';
-    ctx.fillText(`THE REDACTED FILES // ${String(STATE.script.case_id || 'TRF-001')}`, 56, 1810);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#fbbf24';
-    ctx.fillText('ARCHIVE BRIEF', 1024, 1810);
+    drawMinimalHeader(activeShot, t, total);
+    drawFramelessCaptions(t);
 
     return canvas.toDataURL('image/jpeg', 0.90).slice(23);
   };
@@ -557,38 +317,29 @@
     ctx.fillStyle = '#091220';
     ctx.fillRect(0, 0, W, H);
 
-    const plate = PLATES.recon_night || PLATES.war_room_brief || PLATES.dossier_desk;
+    const plate = PLATES.war_room_brief || PLATES.recon_night || PLATES.dossier_desk;
     if (plate) {
       ctx.save();
-      ctx.translate(W / 2, H / 2 - 70);
-      ctx.scale(1.10, 1.10);
+      ctx.translate(W / 2, H / 2 - 60);
+      ctx.scale(1.12, 1.12);
       ctx.drawImage(plate, -plate.width / 2, -plate.height / 2);
       ctx.restore();
     }
 
-    const spot = ctx.createRadialGradient(W * 0.5, H * 0.42, 40, W * 0.5, H * 0.42, 640);
-    spot.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
-    spot.addColorStop(0.55, 'rgba(245, 158, 11, 0.14)');
-    spot.addColorStop(1, 'rgba(9, 18, 32, 0.84)');
-    ctx.fillStyle = spot;
-    ctx.fillRect(0, 0, W, H);
+    if (EDGE_FADE) ctx.drawImage(EDGE_FADE, 0, 0);
 
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(64, 96, 8, 54);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.font = `900 28px ${FONT_MONO}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText('THE REDACTED FILES', 88, 123);
-
-    drawStampBadge('CASE FILE', 855, 132, -6, 1.2, true);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.font = `900 30px ${FONT_MONO}`;
+    ctx.fillStyle = '#fde047';
+    ctx.fillText('THE REDACTED FILES', W / 2, 108);
 
     const idx = Number(s.coverLineIndex ?? 0);
     const coverLineObj = Array.isArray(s.lines) && s.lines[idx] ? s.lines[idx] : null;
     const rawHook =
       (coverLineObj && (coverLineObj.display || coverLineObj.text || coverLineObj)) ||
       s.topic ||
-      'THE SECRET FILE EXPOSED';
+      'THE GHOST SHIP MYSTERY';
     const shortHook = String(rawHook)
       .replace(/#shorts/gi, '')
       .replace(/[^\w\s'-]/g, ' ')
@@ -598,38 +349,20 @@
       .join(' ')
       .toUpperCase();
 
-    const botShade = ctx.createLinearGradient(0, 1080, 0, 1840);
-    botShade.addColorStop(0, 'rgba(9, 18, 32, 0)');
-    botShade.addColorStop(0.32, 'rgba(9, 18, 32, 0.90)');
-    botShade.addColorStop(1, 'rgba(5, 11, 20, 0.98)');
-    ctx.fillStyle = botShade;
-    ctx.fillRect(0, 1080, W, 760);
-
-    ctx.font = `900 102px ${FONT_IMPACT}`;
+    ctx.font = `900 104px ${FONT_IMPACT}`;
     const rows = wrapTextLines(ctx, shortHook, 940).slice(0, 3);
-    const startY = 1235;
+    const startY = 1265;
 
     rows.forEach((row, rIdx) => {
       const ry = startY + rIdx * 112;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillStyle = '#040914';
-      ctx.fillText(row, W / 2 + 6, ry + 6);
-      ctx.fillStyle = rIdx === rows.length - 1 ? '#FACC15' : '#FFFFFF';
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = 'rgba(4, 10, 20, 0.95)';
+      ctx.strokeText(row, W / 2, ry);
+      ctx.fillStyle = rIdx === rows.length - 1 ? '#fde047' : '#ffffff';
       ctx.fillText(row, W / 2, ry);
     });
-
-    ctx.fillStyle = '#d97706';
-    ctx.fillRect(150, startY + rows.length * 112 + 24, 780, 56);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = `900 24px ${FONT_MONO}`;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(
-      `${String(s.year || 'ARCHIVE')}  •  ${String(s.category || 'DARK HISTORY').slice(0, 26).toUpperCase()}`,
-      W / 2,
-      startY + rows.length * 112 + 52
-    );
 
     return canvas.toDataURL('image/jpeg', 0.94).slice(23);
   };
