@@ -1,15 +1,16 @@
+<!-- Path: compositor.html -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>The Redacted Files — High-Impact Dark-Anime Compositor</title>
+<title>The Redacted Files — Archive & Map Compositor</title>
 <style>
   html, body {
     margin: 0;
     padding: 0;
     width: 1080px;
     height: 1920px;
-    background: #04060b;
+    background: #091220;
     overflow: hidden;
   }
 </style>
@@ -49,7 +50,7 @@
   let PLATES = {};
   let VIGNETTE_OVERLAY = null;
   let GRAIN_PATTERN = null;
-  let SPARK_PARTICLES = [];
+  let SIGNAL_DOTS = [];
 
   function mulberry32(seed) {
     let a = seed >>> 0;
@@ -93,25 +94,25 @@
     ov.height = H;
     const octx = ov.getContext('2d');
 
-    const vig = octx.createRadialGradient(W * 0.5, H * 0.42, 320, W * 0.5, H * 0.48, 1250);
-    vig.addColorStop(0, 'rgba(4, 6, 11, 0)');
-    vig.addColorStop(0.65, 'rgba(4, 6, 11, 0.25)');
-    vig.addColorStop(1, 'rgba(2, 4, 8, 0.82)');
+    const vig = octx.createRadialGradient(W * 0.5, H * 0.44, 340, W * 0.5, H * 0.48, 1280);
+    vig.addColorStop(0, 'rgba(9, 18, 32, 0)');
+    vig.addColorStop(0.7, 'rgba(9, 18, 32, 0.14)');
+    vig.addColorStop(1, 'rgba(5, 11, 20, 0.58)');
     octx.fillStyle = vig;
     octx.fillRect(0, 0, W, H);
 
-    const topGrad = octx.createLinearGradient(0, 0, 0, 380);
-    topGrad.addColorStop(0, 'rgba(3, 5, 10, 0.88)');
-    topGrad.addColorStop(1, 'rgba(3, 5, 10, 0)');
+    const topGrad = octx.createLinearGradient(0, 0, 0, 360);
+    topGrad.addColorStop(0, 'rgba(7, 15, 28, 0.84)');
+    topGrad.addColorStop(1, 'rgba(7, 15, 28, 0)');
     octx.fillStyle = topGrad;
-    octx.fillRect(0, 0, W, 380);
+    octx.fillRect(0, 0, W, 360);
 
-    const botGrad = octx.createLinearGradient(0, 1220, 0, H);
-    botGrad.addColorStop(0, 'rgba(3, 5, 10, 0)');
-    botGrad.addColorStop(0.45, 'rgba(3, 5, 10, 0.82)');
-    botGrad.addColorStop(1, 'rgba(2, 4, 8, 0.95)');
+    const botGrad = octx.createLinearGradient(0, 1210, 0, H);
+    botGrad.addColorStop(0, 'rgba(7, 15, 28, 0)');
+    botGrad.addColorStop(0.45, 'rgba(7, 15, 28, 0.72)');
+    botGrad.addColorStop(1, 'rgba(5, 11, 20, 0.90)');
     octx.fillStyle = botGrad;
-    octx.fillRect(0, 1220, W, H - 1220);
+    octx.fillRect(0, 1210, W, H - 1210);
 
     VIGNETTE_OVERLAY = ov;
 
@@ -126,20 +127,20 @@
       imgData.data[i] = v;
       imgData.data[i + 1] = v;
       imgData.data[i + 2] = v;
-      imgData.data[i + 3] = 7;
+      imgData.data[i + 3] = 5;
     }
     gctx.putImageData(imgData, 0, 0);
     GRAIN_PATTERN = ctx.createPattern(gc, 'repeat');
 
     const pRand = mulberry32(3091);
-    SPARK_PARTICLES = Array.from({ length: 34 }, () => ({
-      x: pRand() * W,
-      y: 220 + pRand() * 1250,
-      r: 1.8 + pRand() * 3.2,
-      vx: (pRand() - 0.5) * 24,
-      vy: -14 - pRand() * 26,
-      alpha: 0.25 + pRand() * 0.5,
-      gold: pRand() > 0.35,
+    SIGNAL_DOTS = Array.from({ length: 22 }, () => ({
+      x: 70 + pRand() * (W - 140),
+      y: 260 + pRand() * 920,
+      r: 2.0 + pRand() * 2.6,
+      vx: (pRand() - 0.5) * 18,
+      vy: -10 - pRand() * 18,
+      alpha: 0.22 + pRand() * 0.35,
+      accent: pRand() > 0.45 ? '#f59e0b' : '#38bdf8',
     }));
   }
 
@@ -166,22 +167,20 @@
     ctx.rotate((angleDeg * Math.PI) / 180);
     ctx.scale(scale, scale);
 
-    const color = isGold ? '#facc15' : '#ef4444';
-    const bg = isGold ? 'rgba(120, 53, 15, 0.55)' : 'rgba(127, 29, 29, 0.58)';
+    const borderCol = isGold ? '#f59e0b' : '#38bdf8';
+    const bgCol = isGold ? 'rgba(146, 64, 14, 0.85)' : 'rgba(3, 105, 161, 0.85)';
 
-    ctx.font = `900 34px ${FONT_IMPACT}`;
+    ctx.font = `900 32px ${FONT_IMPACT}`;
     const metrics = ctx.measureText(text);
-    const bw = Math.max(200, metrics.width + 38);
-    const bh = 58;
+    const bw = Math.max(205, metrics.width + 38);
+    const bh = 56;
 
-    ctx.fillStyle = bg;
+    ctx.fillStyle = bgCol;
     ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
 
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = borderCol;
+    ctx.lineWidth = 3.5;
     ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(-bw / 2 + 6, -bh / 2 + 6, bw - 12, bh - 12);
 
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
@@ -190,52 +189,9 @@
     ctx.restore();
   }
 
-  function drawAnimeActionOverlay(cx, cy, scale, p, t, mood) {
-    const glow =
-      mood === 'gold'
-        ? 'rgba(250, 204, 21, 0.22)'
-        : mood === 'cyan'
-        ? 'rgba(56, 189, 248, 0.22)'
-        : 'rgba(239, 68, 68, 0.25)';
-    const lineColor = mood === 'gold' ? '#facc15' : mood === 'cyan' ? '#38bdf8' : '#ef4444';
-    const pulse = 0.85 + 0.15 * Math.sin(t * 5.5);
-
-    ctx.save();
-    ctx.translate(cx, cy + Math.sin(t * 2.6) * 6);
-    ctx.scale(scale, scale);
-
-    const rad = ctx.createRadialGradient(0, -140, 20, 0, -140, 340 * pulse);
-    rad.addColorStop(0, glow);
-    rad.addColorStop(1, 'rgba(4, 6, 11, 0)');
-    ctx.fillStyle = rad;
-    ctx.beginPath();
-    ctx.arc(0, -140, 340 * pulse, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = lineColor;
-    ctx.globalAlpha = 0.28 + 0.12 * Math.sin(t * 4 + p * 6);
-    ctx.lineWidth = 2.5;
-    for (let i = -2; i <= 2; i += 1) {
-      ctx.beginPath();
-      ctx.moveTo(i * 75 - 120, -340);
-      ctx.lineTo(i * 75 + 90, 220);
-      ctx.stroke();
-    }
-
-    ctx.globalAlpha = 0.78;
-    ctx.fillStyle = lineColor;
-    [-48, 48].forEach((ex) => {
-      ctx.beginPath();
-      ctx.arc(ex, -236, 5 * pulse, 0, Math.PI * 2);
-      ctx.fill();
-    });
-
-    ctx.restore();
-  }
-
   function getShots() {
     const lines = STATE.lines.lines || [];
-    const total = Number(STATE.lines.total_duration) || 50;
+    const total = Number(STATE.lines.total_duration) || 30;
     const rawShots = STATE.script.shots || STATE.script.scenePlan || [];
 
     if (!lines.length) {
@@ -244,11 +200,11 @@
           index: 0,
           start: 0,
           end: total,
-          preset: 'dossierOpen',
-          stamp: 'CLASSIFIED',
-          tag: 'FILE // 001',
+          preset: 'mapStrike',
+          stamp: 'CASE FILE',
+          tag: 'ARCHIVE // 001',
           headline: STATE.script.topic || 'THE REDACTED FILES',
-          subline: STATE.script.category || 'DARK HISTORY',
+          subline: STATE.script.category || 'INVESTIGATIVE ARCHIVE',
           data: {},
         },
       ];
@@ -263,10 +219,10 @@
         start: i === 0 ? 0 : line.start,
         end: nextLine ? nextLine.start : total,
         preset,
-        stamp: String(s.stamp || (preset === 'verdictStamp' ? 'DECLASSIFIED' : 'CLASSIFIED')).toUpperCase(),
+        stamp: String(s.stamp || (preset === 'verdictStamp' ? 'DECLASSIFIED' : 'CASE FILE')).toUpperCase(),
         tag: String(s.tag || `CASE // ${i + 1}`).toUpperCase(),
         headline: String(s.headline || line.text).slice(0, 44).toUpperCase(),
-        subline: String(s.subline || STATE.script.category || 'DARK HISTORY & GEOPOLITICS'),
+        subline: String(s.subline || STATE.script.category || 'DOCUMENTARY ARCHIVE'),
         data: s.data || {},
         line,
       };
@@ -274,23 +230,23 @@
   }
 
   function drawTopHookHeader(shot, t, totalDuration) {
-    ctx.fillStyle = '#ef4444';
+    ctx.fillStyle = '#f59e0b';
     ctx.fillRect(54, 72, 6, 42);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.font = `700 18px ${FONT_MONO}`;
-    ctx.fillStyle = '#facc15';
+    ctx.fillStyle = '#fde68a';
     ctx.fillText(`THE REDACTED FILES // ${shot.tag.slice(0, 24)}`, 72, 93);
 
     ctx.textAlign = 'right';
     ctx.font = `700 17px ${FONT_MONO}`;
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = '#7dd3fc';
     ctx.fillText(`${Math.max(0, Math.ceil(totalDuration - t))}S LEFT`, 1026, 93);
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.fillRect(54, 124, 972, 4);
-    ctx.fillStyle = '#ef4444';
+    ctx.fillStyle = '#f59e0b';
     ctx.fillRect(54, 124, 972 * clamp01(t / totalDuration), 4);
 
     ctx.textAlign = 'left';
@@ -299,130 +255,126 @@
     const hLines = wrapTextLines(ctx, shot.headline, 660).slice(0, 2);
     hLines.forEach((hl, i) => {
       const hy = 144 + i * 50;
-      ctx.fillStyle = '#020408';
+      ctx.fillStyle = '#040914';
       ctx.fillText(hl, 57, hy + 3);
-      ctx.fillStyle = i === hLines.length - 1 ? '#facc15' : '#ffffff';
+      ctx.fillStyle = i === hLines.length - 1 ? '#fbbf24' : '#ffffff';
       ctx.fillText(hl, 54, hy);
     });
   }
 
   function drawPresetVisualOverlay(shot, p, t) {
     const d = shot.data || {};
-    const mood =
-      shot.preset === 'warRoomBrief'
-        ? 'cyan'
-        : shot.preset === 'mapStrike' || shot.preset === 'verdictStamp'
-        ? 'gold'
-        : 'crimson';
-    drawAnimeActionOverlay(540, 960, 1.15, p, t, mood);
+    const prog = easeOutCubic(p);
 
     if (shot.preset === 'mapStrike') {
       const cx = 540;
       const cy = 760;
       const r = 135;
       ctx.save();
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.stroke();
 
-      const sweep = ((t * 150) % 360) * (Math.PI / 180);
-      ctx.strokeStyle = '#facc15';
+      const sweep = ((t * 140) % 360) * (Math.PI / 180);
+      ctx.strokeStyle = '#fbbf24';
       ctx.lineWidth = 3.5;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.lineTo(cx + Math.cos(sweep) * r, cy + Math.sin(sweep) * r);
       ctx.stroke();
 
-      ctx.fillStyle = 'rgba(5, 8, 15, 0.72)';
-      ctx.fillRect(64, 1140, 952, 46);
+      ctx.fillStyle = 'rgba(10, 24, 42, 0.86)';
+      ctx.fillRect(64, 1132, 952, 46);
       ctx.font = `700 18px ${FONT_MONO}`;
-      ctx.fillStyle = '#facc15';
+      ctx.fillStyle = '#fbbf24';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`SECTOR // ${String(d.coords || shot.subline).slice(0, 38)}`, 84, 1163);
+      ctx.fillText(`SECTOR // ${String(d.coords || shot.subline).slice(0, 38)}`, 84, 1155);
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillText(String(d.bearing || 'ACTIVE TRACK').slice(0, 26), 996, 1163);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText(String(d.bearing || 'ROUTE MAPPED').slice(0, 26), 996, 1155);
       ctx.restore();
     } else if (shot.preset === 'evidenceSplit') {
       ctx.save();
-      ctx.fillStyle = 'rgba(9, 15, 26, 0.68)';
+      ctx.fillStyle = 'rgba(12, 34, 58, 0.86)';
       ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.5;
-      ctx.fillRect(64, 1030, 455, 130);
-      ctx.strokeRect(64, 1030, 455, 130);
-
-      ctx.fillStyle = 'rgba(28, 10, 18, 0.68)';
-      ctx.strokeStyle = '#ef4444';
-      ctx.fillRect(561, 1030, 455, 130);
-      ctx.strokeRect(561, 1030, 455, 130);
-
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.font = `700 15px ${FONT_MONO}`;
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillText(String(d.leftTitle || 'OFFICIAL CLAIM').slice(0, 24), 82, 1044);
-      ctx.font = `700 20px ${FONT_SANS}`;
-      ctx.fillStyle = '#f8fafc';
-      wrapTextLines(ctx, (d.leftPoints && d.leftPoints[0]) || shot.subline, 418)
-        .slice(0, 2)
-        .forEach((ln, i) => {
-          ctx.fillText(ln, 82, 1070 + i * 28);
-        });
-
-      ctx.font = `700 15px ${FONT_MONO}`;
-      ctx.fillStyle = '#ef4444';
-      ctx.fillText(String(d.rightTitle || 'HIDDEN REALITY').slice(0, 24), 579, 1044);
-      ctx.font = `700 20px ${FONT_SANS}`;
-      ctx.fillStyle = '#fde68a';
-      wrapTextLines(ctx, (d.rightPoints && d.rightPoints[0]) || shot.headline, 418)
-        .slice(0, 2)
-        .forEach((ln, i) => {
-          ctx.fillText(ln, 579, 1070 + i * 28);
-        });
-      ctx.restore();
-    } else if (shot.preset === 'verdictStamp') {
-      const reveal = easeOutCubic(p * 2.5);
-      ctx.save();
-      ctx.globalAlpha = reveal;
-      ctx.fillStyle = 'rgba(10, 14, 24, 0.74)';
-      ctx.strokeStyle = '#facc15';
       ctx.lineWidth = 2;
-      ctx.fillRect(64, 1045, 952, 118);
-      ctx.strokeRect(64, 1045, 952, 118);
+      ctx.fillRect(64, 1025, 455, 134);
+      ctx.strokeRect(64, 1025, 455, 134);
+
+      ctx.fillStyle = 'rgba(42, 28, 12, 0.86)';
+      ctx.strokeStyle = '#f59e0b';
+      ctx.fillRect(561, 1025, 455, 134);
+      ctx.strokeRect(561, 1025, 455, 134);
 
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.font = `700 16px ${FONT_MONO}`;
-      ctx.fillStyle = '#facc15';
-      ctx.fillText(String(d.status || 'VERIFIED FILE').slice(0, 40), 86, 1060);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText(String(d.leftTitle || 'OFFICIAL RECORD').slice(0, 24), 82, 1040);
+      ctx.font = `700 20px ${FONT_SANS}`;
+      ctx.fillStyle = '#ffffff';
+      wrapTextLines(ctx, (d.leftPoints && d.leftPoints[0]) || shot.subline, 418)
+        .slice(0, 2)
+        .forEach((ln, i) => {
+          ctx.fillText(ln, 82, 1068 + i * 28);
+        });
+
+      ctx.font = `700 16px ${FONT_MONO}`;
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillText(String(d.rightTitle || 'KEY DISCOVERY').slice(0, 24), 579, 1040);
+      ctx.font = `700 20px ${FONT_SANS}`;
+      ctx.fillStyle = '#fef3c7';
+      wrapTextLines(ctx, (d.rightPoints && d.rightPoints[0]) || shot.headline, 418)
+        .slice(0, 2)
+        .forEach((ln, i) => {
+          ctx.fillText(ln, 579, 1068 + i * 28);
+        });
+      ctx.restore();
+    } else if (shot.preset === 'verdictStamp') {
+      const reveal = easeOutCubic(Math.min(1, p * 2.5 + 0.35));
+      ctx.save();
+      ctx.globalAlpha = reveal;
+      ctx.fillStyle = 'rgba(11, 24, 42, 0.88)';
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.fillRect(64, 1040, 952, 118);
+      ctx.strokeRect(64, 1040, 952, 118);
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = `700 16px ${FONT_MONO}`;
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillText(String(d.status || 'ARCHIVE SUMMARY').slice(0, 40), 86, 1055);
       ctx.font = `700 23px ${FONT_SANS}`;
       ctx.fillStyle = '#ffffff';
       wrapTextLines(ctx, d.finding || shot.subline, 908)
         .slice(0, 2)
         .forEach((ln, i) => {
-          ctx.fillText(ln, 86, 1088 + i * 30);
+          ctx.fillText(ln, 86, 1083 + i * 30);
         });
       ctx.restore();
     } else {
       ctx.save();
-      ctx.fillStyle = 'rgba(6, 10, 18, 0.68)';
+      ctx.fillStyle = 'rgba(10, 22, 38, 0.84)';
       ctx.fillRect(64, 1122, 952, 42);
-      ctx.fillStyle = '#ef4444';
-      ctx.fillRect(64, 1122, 5, 42);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(64, 1122, 6, 42);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(70, 1161, 946 * prog, 3);
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.font = `700 17px ${FONT_MONO}`;
-      ctx.fillStyle = '#e2e8f0';
+      ctx.fillStyle = '#f1f5f9';
       ctx.fillText(
         `${String(d.date || STATE.script.year || 'ARCHIVE').toUpperCase()}  //  ${String(
           d.location || shot.subline
         )
           .toUpperCase()
           .slice(0, 46)}`,
-        82,
+        84,
         1143
       );
       ctx.restore();
@@ -439,16 +391,16 @@
 
     const boxX = 52;
     const boxY = 1235;
-    const boxW = 900;
+    const boxW = 976;
     const boxH = 275;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(4, 7, 13, 0.86)';
+    ctx.fillStyle = 'rgba(8, 17, 31, 0.88)';
     ctx.fillRect(boxX, boxY, boxW, boxH);
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.35)';
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
     ctx.lineWidth = 2;
     ctx.strokeRect(boxX, boxY, boxW, boxH);
-    ctx.fillStyle = '#ef4444';
+    ctx.fillStyle = '#f59e0b';
     ctx.fillRect(boxX, boxY + boxH - 5, boxW, 5);
 
     const words =
@@ -496,13 +448,13 @@
         const isSpoken = item.globalIdx < activeIdx;
 
         if (isAct) {
-          ctx.fillStyle = 'rgba(220, 38, 38, 0.34)';
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
           ctx.fillRect(rx - 4, ry - 36, item.tw + 8, 72);
         }
 
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#020408';
+        ctx.fillStyle = '#040914';
         ctx.fillText(item.label, rx + 13, ry + 3);
         ctx.fillStyle = isAct ? '#FACC15' : isSpoken ? '#E2E8F0' : '#FFFFFF';
         ctx.fillText(item.label, rx + 10, ry);
@@ -531,45 +483,39 @@
   window.renderFrameToJpeg = function (tSec, frameIdx) {
     const t = Math.max(0, Number(tSec) || 0);
     const f = Number(frameIdx) || Math.round(t * 24);
-    const total = Number(STATE.lines.total_duration) || 50;
+    const total = Number(STATE.lines.total_duration) || 30;
 
     const shots = getShots();
     const activeShot = shots.find((s) => t >= s.start && t < s.end) || shots[shots.length - 1];
     const shotDur = Math.max(0.5, activeShot.end - activeShot.start);
     const p = clamp01((t - activeShot.start) / shotDur);
 
-    ctx.fillStyle = '#04060b';
+    ctx.fillStyle = '#091220';
     ctx.fillRect(0, 0, W, H);
 
     const plateName = PLATE_MAP[activeShot.preset] || 'dossier_desk';
     const plate = PLATES[plateName];
     if (plate) {
-      const zoom = 1.04 + p * 0.11;
+      const zoom = 1.03 + p * 0.10;
       const dir = activeShot.index % 2 === 0 ? 1 : -1;
-      const panX = dir * (p - 0.5) * 56;
-      const panY = (0.5 - p) * 40;
-      const shakeX = p < 0.18 ? Math.sin(f * 2.4) * 6 * (1 - p * 5.5) : 0;
+      const panX = dir * (p - 0.5) * 64;
+      const panY = (0.5 - p) * 44;
 
       ctx.save();
-      ctx.translate(W / 2 + panX + shakeX, H / 2 + panY);
+      ctx.translate(W / 2 + panX, H / 2 + panY);
       ctx.scale(zoom, zoom);
       ctx.drawImage(plate, -plate.width / 2, -plate.height / 2);
       ctx.restore();
     }
 
-    if (p < 0.08) {
-      ctx.fillStyle = `rgba(239, 68, 68, ${((0.08 - p) * 2.2).toFixed(2)})`;
-      ctx.fillRect(0, 0, W, H);
-    }
-
     if (VIGNETTE_OVERLAY) ctx.drawImage(VIGNETTE_OVERLAY, 0, 0);
 
-    SPARK_PARTICLES.forEach((pt) => {
-      const dx = (pt.x + pt.vx * t + W) % W;
-      const dy = (((pt.y + pt.vy * t) % H) + H) % H;
+    SIGNAL_DOTS.forEach((pt) => {
+      const dx = (((pt.x + pt.vx * t - 70) % (W - 140)) + (W - 140)) % (W - 140) + 70;
+      const dy = (((pt.y + pt.vy * t - 260) % 920) + 920) % 920 + 260;
       ctx.save();
       ctx.globalAlpha = pt.alpha;
-      ctx.fillStyle = pt.gold ? '#facc15' : '#ef4444';
+      ctx.fillStyle = pt.accent;
       ctx.beginPath();
       ctx.arc(dx, dy, pt.r, 0, Math.PI * 2);
       ctx.fill();
@@ -589,47 +535,45 @@
     drawTopHookHeader(activeShot, t, total);
     drawPresetVisualOverlay(activeShot, p, t);
 
-    const stampScale = 1.75 - 0.75 * easeOutBack(Math.min(1, p * 5));
-    drawStampBadge(activeShot.stamp, 865, 205, -8, stampScale, activeShot.stamp.includes('DECLASS'));
+    const stampScale = 1.65 - 0.65 * easeOutBack(Math.min(1, p * 5));
+    drawStampBadge(activeShot.stamp, 865, 205, -6, stampScale, activeShot.stamp.includes('DECLASS'));
 
     drawCaptions(t);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
     ctx.font = `700 16px ${FONT_MONO}`;
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.75)';
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.8)';
     ctx.fillText(`THE REDACTED FILES // ${String(STATE.script.case_id || 'TRF-001')}`, 56, 1810);
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#facc15';
-    ctx.fillText('EYES ONLY', 956, 1810);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText('ARCHIVE BRIEF', 1024, 1810);
 
     return canvas.toDataURL('image/jpeg', 0.90).slice(23);
   };
 
   window.renderCoverToJpeg = function (scriptData) {
     const s = scriptData || STATE.script || {};
-    ctx.fillStyle = '#04060b';
+    ctx.fillStyle = '#091220';
     ctx.fillRect(0, 0, W, H);
 
     const plate = PLATES.recon_night || PLATES.war_room_brief || PLATES.dossier_desk;
     if (plate) {
       ctx.save();
-      ctx.translate(W / 2, H / 2 - 80);
-      ctx.scale(1.12, 1.12);
+      ctx.translate(W / 2, H / 2 - 70);
+      ctx.scale(1.10, 1.10);
       ctx.drawImage(plate, -plate.width / 2, -plate.height / 2);
       ctx.restore();
     }
 
-    const spot = ctx.createRadialGradient(W * 0.5, H * 0.42, 40, W * 0.5, H * 0.42, 620);
-    spot.addColorStop(0, 'rgba(239, 68, 68, 0.45)');
-    spot.addColorStop(0.55, 'rgba(250, 204, 21, 0.14)');
-    spot.addColorStop(1, 'rgba(4, 6, 11, 0.85)');
+    const spot = ctx.createRadialGradient(W * 0.5, H * 0.42, 40, W * 0.5, H * 0.42, 640);
+    spot.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+    spot.addColorStop(0.55, 'rgba(245, 158, 11, 0.14)');
+    spot.addColorStop(1, 'rgba(9, 18, 32, 0.84)');
     ctx.fillStyle = spot;
     ctx.fillRect(0, 0, W, H);
 
-    drawAnimeActionOverlay(W / 2, 920, 1.45, 0.6, 1.2, 'crimson');
-
-    ctx.fillStyle = '#ef4444';
+    ctx.fillStyle = '#f59e0b';
     ctx.fillRect(64, 96, 8, 54);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -637,14 +581,14 @@
     ctx.fillStyle = '#ffffff';
     ctx.fillText('THE REDACTED FILES', 88, 123);
 
-    drawStampBadge('TOP SECRET', 855, 132, -8, 1.25, false);
+    drawStampBadge('CASE FILE', 855, 132, -6, 1.2, true);
 
     const idx = Number(s.coverLineIndex ?? 0);
     const coverLineObj = Array.isArray(s.lines) && s.lines[idx] ? s.lines[idx] : null;
     const rawHook =
       (coverLineObj && (coverLineObj.display || coverLineObj.text || coverLineObj)) ||
       s.topic ||
-      'THEY BURIED THE TRUTH';
+      'THE SECRET FILE EXPOSED';
     const shortHook = String(rawHook)
       .replace(/#shorts/gi, '')
       .replace(/[^\w\s'-]/g, ' ')
@@ -655,13 +599,13 @@
       .toUpperCase();
 
     const botShade = ctx.createLinearGradient(0, 1080, 0, 1840);
-    botShade.addColorStop(0, 'rgba(4, 6, 11, 0)');
-    botShade.addColorStop(0.32, 'rgba(4, 6, 11, 0.90)');
-    botShade.addColorStop(1, 'rgba(2, 4, 8, 0.98)');
+    botShade.addColorStop(0, 'rgba(9, 18, 32, 0)');
+    botShade.addColorStop(0.32, 'rgba(9, 18, 32, 0.90)');
+    botShade.addColorStop(1, 'rgba(5, 11, 20, 0.98)');
     ctx.fillStyle = botShade;
     ctx.fillRect(0, 1080, W, 760);
 
-    ctx.font = `900 104px ${FONT_IMPACT}`;
+    ctx.font = `900 102px ${FONT_IMPACT}`;
     const rows = wrapTextLines(ctx, shortHook, 940).slice(0, 3);
     const startY = 1235;
 
@@ -669,13 +613,13 @@
       const ry = startY + rIdx * 112;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillStyle = '#000000';
+      ctx.fillStyle = '#040914';
       ctx.fillText(row, W / 2 + 6, ry + 6);
       ctx.fillStyle = rIdx === rows.length - 1 ? '#FACC15' : '#FFFFFF';
       ctx.fillText(row, W / 2, ry);
     });
 
-    ctx.fillStyle = '#dc2626';
+    ctx.fillStyle = '#d97706';
     ctx.fillRect(150, startY + rows.length * 112 + 24, 780, 56);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
