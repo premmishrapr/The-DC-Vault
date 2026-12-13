@@ -3,7 +3,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>The Redacted Files — Clean Scene Compositor</title>
+<title>The Redacted Files — Realistic Scene Compositor</title>
 <style>
   html, body {
     margin: 0;
@@ -36,7 +36,7 @@
     mapStrike: 'recon_night',
     timelineShift: 'archive_corridor',
     evidenceSplit: 'evidence_table',
-    verdictStamp: 'war_room_brief',
+    verdictStamp: 'dossier_desk',
   };
 
   const FONT_IMPACT = '"Impact", "Arial Black", "Liberation Sans", sans-serif';
@@ -241,11 +241,13 @@
       });
     });
 
+    const topicTag = String(STATE.script.topic || 'THE REDACTED FILES').toUpperCase().slice(0, 42);
+    const yearTag = String(STATE.script.year || 'ARCHIVE').toUpperCase();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.font = `700 18px ${FONT_MONO}`;
     ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
-    ctx.fillText(`THE REDACTED FILES  •  ${String(STATE.script.year || 'ARCHIVE').toUpperCase()}`, W / 2, 1815);
+    ctx.fillText(`${topicTag}  •  ${yearTag}`, W / 2, 1815);
     ctx.restore();
   }
 
