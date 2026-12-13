@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Path: voice.py
 """Voice synthesis and audible dark tension bed mixing for The Redacted Files."""
 
 from __future__ import annotations
@@ -19,11 +20,11 @@ from typing import Any
 import edge_tts
 
 DEFAULT_VOICE = "en-US-AndrewNeural"
-DEFAULT_RATE = "+6%"
-DEFAULT_PITCH = "-4Hz"
+DEFAULT_RATE = "+14%"
+DEFAULT_PITCH = "-2Hz"
 SAMPLE_RATE = 48000
-LEAD_IN_SECONDS = 0.18
-TAIL_OUT_SECONDS = 0.55
+LEAD_IN_SECONDS = 0.12
+TAIL_OUT_SECONDS = 0.35
 MAX_TTS_RETRIES = 4
 
 
@@ -64,7 +65,7 @@ def trim_pcm_tail(
     pcm: bytes,
     sample_rate: int,
     last_word_end: float | None,
-    tail_pad: float = 0.03,
+    tail_pad: float = 0.02,
 ) -> bytes:
     total_samples = len(pcm) // 2
     if last_word_end is not None and last_word_end > 0:
@@ -79,7 +80,7 @@ def fallback_word_timings(text: str, start_offset: float, duration: float) -> li
     tokens = [tok for tok in text.split() if tok.strip()]
     if not tokens:
         return []
-    usable = max(0.2, duration - start_offset - 0.04)
+    usable = max(0.2, duration - start_offset - 0.03)
     weights = [max(2, len(re.sub(r"[^\w]", "", tok))) for tok in tokens]
     total_weight = sum(weights) or len(tokens)
     cursor = start_offset
@@ -158,9 +159,9 @@ async def synthesize_line_edge_tts(
 
 def synthesize_line_synthetic(text: str, wav_path: Path) -> list[dict[str, Any]]:
     words = [w for w in text.split() if w.strip()]
-    word_dur = 0.25
-    gap_dur = 0.03
-    total_dur = max(1.2, 0.06 + len(words) * (word_dur + gap_dur))
+    word_dur = 0.21
+    gap_dur = 0.02
+    total_dur = max(1.0, 0.05 + len(words) * (word_dur + gap_dur))
     run_ffmpeg(
         [
             "ffmpeg", "-y", "-f", "lavfi",
@@ -171,7 +172,7 @@ def synthesize_line_synthetic(text: str, wav_path: Path) -> list[dict[str, Any]]
         "synthetic voice generation",
     )
     events: list[dict[str, Any]] = []
-    cursor = 0.05
+    cursor = 0.04
     for w in words:
         events.append({"word": w, "start": cursor, "end": cursor + word_dur})
         cursor += word_dur + gap_dur
@@ -180,27 +181,27 @@ def synthesize_line_synthetic(text: str, wav_path: Path) -> list[dict[str, Any]]
 
 def compute_pause_after(line_obj: dict[str, Any] | str, spoken: str) -> float:
     if isinstance(line_obj, dict) and line_obj.get("pause_after") is not None:
-        return max(0.02, min(0.14, float(line_obj["pause_after"])))
+        return max(0.02, min(0.10, float(line_obj["pause_after"])))
     if spoken.endswith(("?", "!")):
-        return 0.08
+        return 0.06
     if spoken.endswith("."):
-        return 0.05
-    return 0.03
+        return 0.04
+    return 0.02
 
 
 def mix_audio_with_tension_bed(narration_wav: Path, mix_m4a: Path, total_dur: float) -> None:
-    """Mix voiceover with a clearly audible dark thriller bed & heartbeat pulse."""
-    fade_out_start = max(0.2, total_dur - 0.8)
+    """Mix voiceover with a subtle archive bed & pulse."""
+    fade_out_start = max(0.2, total_dur - 0.6)
     filter_complex = (
         "[0:a]highpass=f=80,acompressor=threshold=-16dB:ratio=3.5:attack=6:release=90,"
         "loudnorm=I=-14:TP=-1.5:LRA=6,asplit=2[v_sc][v_mix];"
-        f"anoisesrc=color=pink:sample_rate={SAMPLE_RATE}:amplitude=0.50:duration={total_dur:.4f}:seed=42,"
-        "bandpass=f=320:width_type=h:w=360,tremolo=f=0.45:d=0.40,volume=0.14[amb];"
-        f"aevalsrc=0.50*sin(2*PI*62*t)*(0.5+0.5*sin(2*PI*1.35*t))+0.25*sin(2*PI*124*t)*(0.5+0.5*sin(2*PI*2.7*t)):"
-        f"sample_rate={SAMPLE_RATE}:duration={total_dur:.4f},lowpass=f=240,volume=0.16[pulse];"
+        f"anoisesrc=color=pink:sample_rate={SAMPLE_RATE}:amplitude=0.45:duration={total_dur:.4f}:seed=42,"
+        "bandpass=f=320:width_type=h:w=360,tremolo=f=0.45:d=0.35,volume=0.11[amb];"
+        f"aevalsrc=0.45*sin(2*PI*62*t)*(0.5+0.5*sin(2*PI*1.35*t))+0.20*sin(2*PI*124*t)*(0.5+0.5*sin(2*PI*2.7*t)):"
+        f"sample_rate={SAMPLE_RATE}:duration={total_dur:.4f},lowpass=f=240,volume=0.12[pulse];"
         "[amb][pulse]amix=inputs=2:duration=first:normalize=0,"
-        f"afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_start:.4f}:d=0.80[bed];"
-        "[bed][v_sc]sidechaincompress=threshold=0.04:ratio=2.2:attack=25:release=220[bed_ducked];"
+        f"afade=t=in:st=0:d=0.25,afade=t=out:st={fade_out_start:.4f}:d=0.60[bed];"
+        "[bed][v_sc]sidechaincompress=threshold=0.04:ratio=2.4:attack=25:release=200[bed_ducked];"
         "[v_mix][bed_ducked]amix=inputs=2:duration=first:normalize=0,"
         f"alimiter=limit=0.96,aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo[out]"
     )
@@ -213,7 +214,7 @@ def mix_audio_with_tension_bed(narration_wav: Path, mix_m4a: Path, total_dur: fl
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
             str(mix_m4a),
         ],
-        "FFmpeg narration + dark thriller bed mix",
+        "FFmpeg narration + archive bed mix",
     )
 
 
@@ -224,8 +225,8 @@ async def build_voice_and_timings(
     voice: str = DEFAULT_VOICE,
     rate: str = DEFAULT_RATE,
     pitch: str = DEFAULT_PITCH,
-    target_min_sec: float = 46.0,
-    target_max_sec: float = 54.0,
+    target_min_sec: float = 25.0,
+    target_max_sec: float = 32.0,
     synthetic: bool = False,
 ) -> dict[str, Any]:
     if not script_path.exists():
@@ -280,7 +281,7 @@ async def build_voice_and_timings(
         line_samples = len(trimmed_pcm) // 2
         line_dur = line_samples / SAMPLE_RATE
         if not word_events:
-            word_events = fallback_word_timings(spoken_text, 0.03, line_dur)
+            word_events = fallback_word_timings(spoken_text, 0.02, line_dur)
 
         total_speech_sec += line_dur
         if idx < len(raw_lines) - 1:
@@ -299,9 +300,9 @@ async def build_voice_and_timings(
     base_total = LEAD_IN_SECONDS + total_speech_sec + sum(base_pauses) + TAIL_OUT_SECONDS
     pauses = list(base_pauses)
     if base_total < target_min_sec and pauses:
-        deficit = min(1.5, target_min_sec - base_total + 0.15)
+        deficit = min(1.2, target_min_sec - base_total + 0.10)
         extra_per_gap = deficit / len(pauses)
-        pauses = [min(0.16, p + extra_per_gap) for p in pauses]
+        pauses = [min(0.14, p + extra_per_gap) for p in pauses]
 
     lead_samples = int(LEAD_IN_SECONDS * SAMPLE_RATE)
     pcm_chunks: list[bytes] = [b"\x00" * (lead_samples * 2)]
@@ -347,9 +348,9 @@ async def build_voice_and_timings(
     current_dur = sample_cursor / SAMPLE_RATE
     tail_sec = TAIL_OUT_SECONDS
     if current_dur + tail_sec < target_min_sec:
-        tail_sec = min(1.8, max(TAIL_OUT_SECONDS, target_min_sec - current_dur + 0.15))
+        tail_sec = min(1.5, max(TAIL_OUT_SECONDS, target_min_sec - current_dur + 0.10))
     elif current_dur + tail_sec > target_max_sec and current_dur < target_max_sec:
-        tail_sec = max(0.30, target_max_sec - current_dur - 0.12)
+        tail_sec = max(0.20, target_max_sec - current_dur - 0.08)
 
     tail_samples = int(tail_sec * SAMPLE_RATE)
     pcm_chunks.append(b"\x00" * (tail_samples * 2))
@@ -383,7 +384,7 @@ async def build_voice_and_timings(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Synthesize voiceover & tension bed for The Redacted Files.")
+    parser = argparse.ArgumentParser(description="Synthesize voiceover & archive bed for The Redacted Files.")
     parser.add_argument("--script", type=Path, default=Path("data/script.json"))
     parser.add_argument("--lines-out", type=Path, default=Path("data/lines.json"))
     parser.add_argument("--mix-out", type=Path, default=Path("audio/mix.m4a"))
