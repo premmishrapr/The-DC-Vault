@@ -1,6 +1,7 @@
 #!/usr/bin/env node
+// Path: render.mjs
 /**
- * Fast 9:16 (1080x1920, 24 FPS) Hybrid Dark-Anime War-Room compositor renderer.
+ * Fast 9:16 (1080x1920, 24 FPS) Case-File & Map compositor renderer.
  * Uses a single persistent Chromium instance + parallel page chunk workers
  * drawing on HTML5 2D Canvas over custom scene assets or cached SVG plates, piped to FFmpeg.
  */
@@ -173,7 +174,7 @@ async function renderShardWorker({
         '-i', 'pipe:0',
         '-c:v', 'libx264',
         '-preset', 'veryfast',
-        '-crf', '22',
+        '-crf', '21',
         '-maxrate', '6M',
         '-bufsize', '12M',
         '-pix_fmt', 'yuv420p',
@@ -285,7 +286,7 @@ async function main() {
 
     if (opts.coverOnly) return;
 
-    const rawDur = Number(linesData.total_duration) || 50;
+    const rawDur = Number(linesData.total_duration) || 30;
     const renderDur = opts.maxSeconds ? Math.min(rawDur, opts.maxSeconds) : rawDur;
     const totalFrames = Math.max(1, Math.ceil(renderDur * FPS));
     const workerCount = totalFrames >= 48 ? Math.min(opts.workers, Math.floor(totalFrames / 24)) : 1;
