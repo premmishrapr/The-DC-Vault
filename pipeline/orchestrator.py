@@ -176,10 +176,10 @@ def main() -> int:
     """
     import argparse
 
-    parser = argparse.ArgumentParser(description="The Redacted Files Pipeline Orchestrator")
+    parser = argparse.ArgumentParser(description="The DC Vault Pipeline Orchestrator")
     parser.add_argument("--dry-run", action="store_true", help="Dry run mode (no upload/publish)")
     parser.add_argument("--sr-no", default="", help="Sr. No. override")
-    parser.add_argument("--privacy", choices=["public", "unlisted", "private"], default="public")
+    parser.add_argument("--privacy", choices=["public", "unlisted", "private"], default=None)
     parser.add_argument("--config-root", default=".", help="Config root directory")
     args = parser.parse_args()
 
@@ -191,7 +191,7 @@ def main() -> int:
             config.dry_run = True
         if args.sr_no:
             config.sr_no_override = args.sr_no
-        if args.privacy:
+        if args.privacy is not None:
             config.privacy_status = args.privacy
 
         ctx = run_pipeline(config=config, root_dir=Path(args.config_root))
