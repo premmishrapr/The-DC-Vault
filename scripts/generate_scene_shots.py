@@ -30,10 +30,12 @@ IMAGEN_MODELS = ["imagen-3.0-generate-002", "imagen-4.0-fast-generate-001"]
 
 def build_scene_prompt(script_data: dict[str, Any], shot: dict[str, Any], line_text: str) -> str:
     explicit = " ".join(str(shot.get("visual_prompt") or "").split())
+    style_guide = " ".join(str(script_data.get("episode_style_guide") or "").split())[:220]
+    framing_rule = "subject and full head centered in middle vertical zone with generous headroom"
     style_clause = (
-        "dark DC graphic-novel comic-ink illustration, gritty hand-inked cross-hatching, "
-        "bold black ink linework, dramatic chiaroscuro storm lighting, rich comic coloring, "
-        "vertical 9:16 full-bleed composition"
+        "dark DC graphic-novel comic-ink illustration, desaturated charcoal-slate shadows with amber-crimson rim lighting, "
+        "gritty hand-inked cross-hatching, bold black ink linework, dramatic chiaroscuro lighting, "
+        "vertical 9:16 full-bleed composition, " + framing_rule
     )
     required_bans = (
         "no text",
@@ -43,11 +45,14 @@ def build_scene_prompt(script_data: dict[str, Any], shot: dict[str, Any], line_t
         "no copyrighted logos",
         "no speech bubbles",
         "no borders",
+        "no cropped heads",
     )
 
     if explicit:
         lower = explicit.lower()
         parts = [explicit]
+        if style_guide and style_guide.lower()[:40] not in lower:
+            parts.append(f"Visual continuity: {style_guide}")
         if (
             "comic-ink" not in lower
             and "comic ink" not in lower
@@ -55,8 +60,11 @@ def build_scene_prompt(script_data: dict[str, Any], shot: dict[str, Any], line_t
             and "graphic novel" not in lower
         ):
             parts.append(style_clause)
-        elif "chiaroscuro" not in lower:
-            parts.append("gritty hand-inked cross-hatching, dramatic chiaroscuro rim lighting, vertical 9:16 composition")
+        else:
+            if "chiaroscuro" not in lower:
+                parts.append("gritty hand-inked cross-hatching, dramatic chiaroscuro rim lighting, vertical 9:16 composition")
+            if "headroom" not in lower:
+                parts.append(framing_rule)
         missing_bans = [ban for ban in required_bans if ban not in lower]
         if missing_bans:
             parts.append(", ".join(missing_bans))
@@ -67,7 +75,8 @@ def build_scene_prompt(script_data: dict[str, Any], shot: dict[str, Any], line_t
     category = str(script_data.get("category") or "DC Comics Lore").strip()
     scene_core = line_text.strip() or topic
     ctx = f"{topic} ({year}) in {category}".strip(" ()")
-    return f"Dark graphic-novel comic-ink scene depicting: {scene_core}, context: {ctx}, {style_clause}, {', '.join(required_bans)}"
+    prefix = f"Visual continuity: {style_guide}, " if style_guide else ""
+    return f"{prefix}Dark graphic-novel comic-ink scene literally depicting: {scene_core}, context: {ctx}, {style_clause}, {', '.join(required_bans)}"
 
 
 
@@ -403,26 +412,47 @@ def generate_shots_for_episode(
         ok = False
         used_model = model
         source = "pollinations"
+        provider_pref = os.getenv("IMAGE_PROVIDER", "auto").strip().lower()
 
-        if pollinations_key:
-            ok, used_model = fetch_pollinations_with_fallback(
-                prompt=prompt,
-                dest_jpg=dest_jpg,
-                seed=seed,
-                primary_model=model,
-                api_key=pollinations_key,
-            )
+        if provider_pref == "pollinations":
+            if pollinations_key:
+                ok, used_model = fetch_pollinations_with_fallback(
+                    prompt=prompt,
+                    dest_jpg=dest_jpg,
+                    seed=seed,
+                    primary_model=model,
+                    api_key=pollinations_key,
+                )
+            if not ok and gemini_key:
+                ok, used_model = fetch_gemini_image_with_fallback(
+                    prompt=prompt,
+                    dest_jpg=dest_jpg,
+                    gemini_api_key=gemini_key,
+                )
+                if ok:
+                    source = "gemini_image"
+        else:
+            # Prefer Gemini Image (Nano Banana) for 1:1 visual direction & character continuity; fallback to Pollinations
+            if gemini_key:
+                ok, used_model = fetch_gemini_image_with_fallback(
+                    prompt=prompt,
+                    dest_jpg=dest_jpg,
+                    gemini_api_key=gemini_key,
+                )
+                if ok:
+                    source = "gemini_image"
+            if not ok and pollinations_key and provider_pref != "gemini":
+                ok, used_model = fetch_pollinations_with_fallback(
+                    prompt=prompt,
+                    dest_jpg=dest_jpg,
+                    seed=seed,
+                    primary_model=model,
+                    api_key=pollinations_key,
+                )
+                if ok:
+                    source = "pollinations"
 
-        if not ok and gemini_key:
-            ok, used_model = fetch_gemini_image_with_fallback(
-                prompt=prompt,
-                dest_jpg=dest_jpg,
-                gemini_api_key=gemini_key,
-            )
-            if ok:
-                source = "gemini_image"
-
-        if not ok and not pollinations_key:
+        if not ok and not pollinations_key and provider_pref != "gemini":
             ok, used_model = fetch_pollinations_with_fallback(
                 prompt=prompt,
                 dest_jpg=dest_jpg,
@@ -433,6 +463,9 @@ def generate_shots_for_episode(
             )
             if ok:
                 source = "pollinations"
+
+        if ok:
+            print(f"[shots] [{idx + 1}/{count}] OK ({source}/{used_model}) -> {dest_jpg.name}")
 
         if not ok:
             if strict_live:

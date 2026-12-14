@@ -30,12 +30,13 @@ DEFAULT_GEMINI_MODELS = [
 ]
 
 SAFE_COMIC_STYLE = (
-    "original graphic-novel comic-ink illustration, bold hand-inked linework, "
-    "dramatic chiaroscuro lighting, subtle halftone shading, vertical 9:16 composition"
+    "dark DC graphic-novel comic-ink illustration, cohesive desaturated charcoal-slate and fiery crimson-amber palette, "
+    "bold hand-inked cross-hatching, dramatic chiaroscuro lighting, vertical 9:16 composition, "
+    "main subject centered in middle frame with generous headroom"
 )
 SAFE_COMIC_FORBIDDEN = (
     "no movie stills, no raw comic page scans, no copyrighted logos, "
-    "no text, no watermarks, no speech bubbles, no borders"
+    "no text, no watermarks, no speech bubbles, no borders, no cropped heads"
 )
 DEFAULT_DC_TAGS = [
     "the dc vault",
@@ -77,8 +78,8 @@ class ScriptGeneratorError(Exception):
 
 
 def build_gemini_prompt(row_info: TopicRow) -> str:
-    """Build the Gemini prompt for DC Comics lore, origins, arcs, and power-scaling breakdowns."""
-    return f"""You are the lead DC Comics lore writer and visual director for "The DC Vault" (DC Comics Lore & Breakdowns), a high-retention 9:16 YouTube Shorts channel analyzing DC character origins, iconic comic arcs, continuity shifts, and power-scaling breakdowns without copying movie frames or raw comic scans.
+    """Build the Gemini film-director prompt with literal 1:1 spoken-to-visual shot direction."""
+    return f"""You are the lead DC Comics lore writer and visual film director for "The DC Vault" (DC Comics Lore & Breakdowns), crafting crisp, Zack D. Films-paced 9:16 YouTube Shorts with strict 1-to-1 alignment between EVERY spoken beat and what appears on screen.
 
 DC Case / Topic: {row_info.topic}
 DC Continuity / Era / Sector: {row_info.category}
@@ -87,17 +88,23 @@ Hook / Breakdown Angle: {row_info.hook or "Lead with the sharpest origin twist, 
 Core Comic Lore / Arc Facts: {row_info.mystery or "Key DC comic issues, origin events, artifacts, and power-scaling context."}
 Verified Canon Twist / Outcome: {row_info.twist or row_info.notes or "What DC canon, key feats, or continuity updates revealed."}
 
-Write a tight, fast-paced Zack D. Films style narration script targeting ~24 to 30 seconds when spoken briskly (~75 to 92 words split across 8 to 10 punchy short cuts, 6-10 words per line). You MUST write at least 6 lines and at least 70 words so visual scenes cut every 2 to 3 seconds.
+STORYBOARD & PACING RULES (CRITICAL FOR DIRECTION):
+- Write 10 to 12 ultra-crisp, short spoken lines targeting ~28 to 34 seconds total (~82 to 105 words overall).
+- Keep EVERY line to ONE single visual action (7 to 11 words max per line, ~2.3 to 3.1s per shot) so the viewer sees an immediate picture cut for every single story beat — NEVER pack two different scenes into one line!
+- Strictly ban vague filler lines ("nobody expected what happened next", etc.).
+- Line 0: Sharp, specific hook anchored in the iconic DC character/conflict (show the clash or mystery clearly).
+- Lines 1–9: Step-by-step chronological visual storytelling (origin -> trigger/experiment -> escalation -> turning point -> consequence). Every noun/verb spoken in line `i` MUST be visibly depicted in `shots[i].visual_prompt`!
+- Final line: Payoff verdict / continuity impact that loops smoothly back to Line 0.
 
-CRITICAL DETAILING RULES:
-- Every single line MUST carry concrete DC Comics lore facts (comic arcs, continuity eras like Crisis/Flashpoint/Rebirth, characters, locations like Gotham/Metropolis/Themyscira/Oa/Apokolips, artifacts, power feats, or tactical weaknesses).
-- Write continuous, natural storytelling across quick visual cuts (each sentence split cleanly into 1-2 short cuts so pictures change fast while narration flows seamlessly).
-- STRICTLY BAN vague filler lines like "nobody expected what happened next", "the biggest question still remains", or generic cliches.
-- Line 0 MUST be a specific, high-curiosity hook anchored in a real DC origin detail, arc twist, or power-scaling feat.
-- Line 1 MUST ground the exact DC continuity era, publication year, and Universe setting.
-- Middle lines MUST break down specific comic-arc turning points, artifacts, feats, or power-scaling comparisons.
-- Final line MUST land the canonical DC lore payoff, power-tier verdict, or continuity consequence and loop smoothly back toward Line 0.
-- For EVERY shot, write a detailed `visual_prompt` describing a distinct scene matching that exact line in dark DC graphic-novel / comic-ink style (dramatic chiaroscuro, rain, crimson-gold lightning rim light, bold black ink cross-hatching, subject pose, camera angle) and explicitly state: no movie stills, no raw comic page scans, no copyrighted logos, no text, no watermarks.
+VISUAL CONTINUITY & CAMERA DIRECTION RULES:
+1. First define `episode_style_guide`: a concise 1-sentence art & character bible locking consistent character designs (e.g. exact costume/silhouette/features across shots) and a unified desaturated dark DC comic palette (deep obsidian/slate shadows, atmospheric rain/ash, fiery amber & crimson rim lighting — NO neon magenta skies or random color shifts between shots).
+2. For EVERY shot `shots[i]`, write `visual_prompt` matching `lines[i].text` LITERALLY:
+   - Specify exact camera shot type (`wide establishing shot`, `medium two-shot`, `over-the-shoulder shot`, `low-angle heroic medium shot`, `tight action close-up`).
+   - Show the exact characters, props, and action named in `lines[i].text` (e.g. if Bertron leaves an infant outside, show the cloaked scientist by the bunker hatch AND the baby pod on scorched alien stone — NEVER just a wizard's face or empty green orbs; if alien beasts attack, specify horned alien beasts, NEVER Earth T-Rex dinosaurs; never render disconnected skulls or headless bodies).
+   - Explicitly specify: `subject and head framed cleanly inside center 20%-70% safe zone with generous headroom`.
+   - End with: `no movie stills, no raw comic page scans, no copyrighted logos, no text, no watermarks, no speech bubbles, no borders`.
+3. Write concise 2–3 word uppercase `headline` labels per shot (e.g. `"KRYPTON WASTELAND"`, `"BERTRON'S CLONING LAB"`, `"ADAPTIVE IMMUNITY"`, `"DEATH OF SUPERMAN"`) for on-screen chapter context.
+4. Pick matching `preset` per shot (`mapStrike`, `dossierOpen`, `evidenceSplit`, `timelineShift`, `warRoomBrief`, `verdictStamp`) without repeating the same preset twice in a row.
 
 Return ONLY valid JSON matching this schema:
 {{
@@ -106,22 +113,23 @@ Return ONLY valid JSON matching this schema:
   "category": "{row_info.category}",
   "year": "{row_info.year}",
   "coverLineIndex": 0,
+  "episode_style_guide": "Unified dark DC graphic-novel palette and fixed character designs across all panels...",
   "youtube_title": "Specific high-retention DC lore title under 85 chars with #shorts",
   "youtube_description": "Fact-rich 2-sentence DC breakdown of {row_info.topic} ({row_info.year}) + #shorts #dccomics #dclore #comicbreakdown",
   "tags": ["the dc vault", "dc comics", "dc lore", "comic breakdown", "power scaling", "shorts"],
   "lines": [
     {{
-      "text": "Specific DC lore line here.",
-      "display": "Specific DC lore caption here.",
-      "pause_after": 0.05
+      "text": "Short single-action DC lore beat here.",
+      "display": "Short single-action caption.",
+      "pause_after": 0.04
     }}
   ],
   "shots": [
     {{
       "lineIndex": 0,
       "preset": "mapStrike",
-      "headline": "SHORT LORE HEADLINE",
-      "visual_prompt": "Original graphic-novel comic-ink illustration of [scene matching line 0], bold ink linework, chiaroscuro, no movie stills, no raw comic page scans, no copyrighted logos, no text, no watermarks"
+      "headline": "2-3 WORD BEAT",
+      "visual_prompt": "Medium-wide graphic-novel comic-ink shot literally showing line 0 action, subject centered with headroom, consistent dark DC palette, no movie stills, no raw comic page scans, no copyrighted logos, no text, no watermarks"
     }}
   ]
 }}"""
@@ -183,18 +191,18 @@ def build_fallback_script(row_info: TopicRow) -> ScriptData:
 
     presets = ["mapStrike", "dossierOpen", "evidenceSplit", "timelineShift", "verdictStamp"]
     scene_angles = [
-        f"Dramatic wide graphic-novel comic-ink illustration of a shadowed gothic skyline and red lightning storm evoking {topic}, bold hand-inked shadows",
-        f"Moody comic-ink underground bunker chamber with tactical holograms and shadowed figures linked to {topic} ({year}), dramatic overhead rim lighting",
-        f"Dynamic low-angle graphic-novel comic-ink action scene showing raw cosmic energy erupting from {_trim_words(mystery, 52, 9)}, chiaroscuro ink hatching",
-        f"Split-lighting comic-ink warrior silhouette confronting a towering armored menace representing {_trim_words(twist, 52, 9)}, high-contrast ink shadows",
-        f"Atmospheric wide graphic-novel comic-ink storm vista over an obsidian citadel and burning sky honoring {topic} ({year})",
+        f"Dramatic wide graphic-novel comic-ink establishing shot of a dark shadowed gothic skyline under crimson storm lightning evoking {topic}, generous headroom",
+        f"Medium two-shot in a moody comic-ink subterranean Kryptonian bunker lab with glowing bio-cylinders and shadowy figure linked to {topic} ({year}), headroom safe",
+        f"Dynamic medium-wide low-angle graphic-novel comic-ink action scene directly showing {_trim_words(mystery, 60, 11)}, coherent anatomy, no dinosaurs",
+        f"Dramatic medium shot with split chiaroscuro lighting showing armored warrior transformation tied to {_trim_words(twist, 60, 11)}, full head centered in frame",
+        f"Epic wide graphic-novel comic-ink showdown silhouette beneath burning storm clouds over ruined towers honoring {topic} ({year}), clean vertical framing",
     ]
     lines_out = [{"text": ln, "display": ln, "pause_after": 0.04} for ln in raw_lines]
     shots_out = [
         {
             "lineIndex": i,
             "preset": presets[i % len(presets)],
-            "headline": _trim_words(raw_lines[i], 42, 7).upper(),
+            "headline": _trim_words(raw_lines[i], 32, 4).upper(),
             "visual_prompt": _ensure_safe_comic_prompt(scene_angles[i % len(scene_angles)], scene_angles[0]),
         }
         for i in range(len(raw_lines))
@@ -205,6 +213,10 @@ def build_fallback_script(row_info: TopicRow) -> ScriptData:
         "category": category,
         "year": year,
         "coverLineIndex": 0,
+        "episode_style_guide": (
+            f"Cohesive dark DC graphic-novel palette for {topic}: desaturated charcoal-slate shadows, "
+            "cold steel lab tones contrasted with amber-crimson rim lighting, consistent character design."
+        ),
         "youtube_title": f"{topic[:68]} ({year}) #shorts",
         "youtube_description": f"{topic} ({year}) in {category}. {twist} #shorts #dccomics #dclore #comicbreakdown",
         "tags": list(DEFAULT_DC_TAGS),
@@ -225,7 +237,7 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: TopicRow) ->
 
     norm_lines: list[ScriptLine] = []
     total_words = 0
-    for item in raw_lines[:12]:
+    for item in raw_lines[:14]:
         if isinstance(item, str):
             txt = item.strip()
             disp = txt
@@ -295,6 +307,7 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: TopicRow) ->
     category = cat_val
     year = str(parsed.get("year") or row_info.year).strip()
     case_id = str(parsed.get("case_id") or f"TRF-{str(row_info.sr_no).zfill(3)}").strip()
+    episode_style_guide = re.sub(r"\s+", " ", str(parsed.get("episode_style_guide") or "")).strip()
 
     yt_title = str(parsed.get("youtube_title") or f"{topic} — {year} #shorts").strip()
     if "#shorts" not in yt_title.lower():
@@ -331,6 +344,7 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: TopicRow) ->
         word_count=total_words,
         lines=norm_lines,
         shots=norm_shots,
+        episode_style_guide=episode_style_guide,
     )
 
 

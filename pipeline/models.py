@@ -104,6 +104,7 @@ class ScriptData(BaseModel):
     word_count: int = Field(ge=65)
     lines: list[ScriptLine] = Field(min_length=5)
     shots: list[ScriptShot] = Field(default_factory=list)
+    episode_style_guide: str = ""
     gemini_model: str | None = None
 
     @field_validator("youtube_title", mode="before")
