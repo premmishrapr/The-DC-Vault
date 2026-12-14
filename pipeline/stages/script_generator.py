@@ -127,33 +127,51 @@ Return ONLY valid JSON matching this schema:
 }}"""
 
 
+def _trim_words(text: str, max_chars: int, max_words: int = 16) -> str:
+    """Trim text cleanly on word boundaries without mid-word or awkward splits."""
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    words = clean.split()
+    if len(words) > max_words:
+        clean = " ".join(words[:max_words]).rstrip(" ,;:-")
+    if len(clean) <= max_chars:
+        return clean
+    clipped = clean[:max_chars].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return clipped or clean[:max_chars].strip()
+
+
 def build_fallback_script(row_info: TopicRow) -> ScriptData:
     """Deterministic ~27s DC Comics lore & power-scaling script with comic-ink visual prompts."""
     topic = row_info.topic
     category = row_info.category or "DC Comics Lore & Breakdowns"
     year = row_info.year or "DC Continuity"
-    mystery = (
+    mystery = _trim_words(
         row_info.mystery
-        or f"Key story arcs surrounding {topic} around {year} exposed major continuity shifts and hidden abilities."
-    )
-    twist = (
+        or f"Hidden pages from {topic} around {year} revealed a dark escalation nobody saw coming.",
+        130,
+        max_words=16,
+    ).rstrip(".")
+    twist = _trim_words(
         row_info.twist
-        or f"Later comic-arc feats and power-scaling comparisons redefined {topic} across DC continuity."
-    )
-    hook = (
+        or f"Every battle made {topic} reshape the highest tier of DC power scaling.",
+        130,
+        max_words=15,
+    ).rstrip(".")
+    hook = _trim_words(
         row_info.hook
-        or f"Inside {topic} ({year}): the hidden DC comic-arc feat that redefined this character's true power scale."
-    )
+        or f"The terrifying secret behind {topic} changed DC Comics lore forever.",
+        130,
+        max_words=15,
+    ).rstrip(".")
 
     raw_lines = [
-        hook[:110],
-        f"Set in {category} around {year}, {topic} links key DC comic arcs, origins, and multiversal stakes.",
-        f"Early comic issues revealed a hidden twist: {mystery[:85]}.",
-        f"Power-scaling confrontations and weaknesses across later DC arcs proved {twist[:85]}.",
-        f"Today, {topic} ({year}) still shapes DC continuity debates, origins, and upper-tier power scaling.",
+        f"{hook}, uncovering a threat buried in DC Comics lore.",
+        f"Inside {category} around {year}, {topic} pushed Earth's champions to the edge.",
+        f"{mystery}, leaving zero margin for survival.",
+        f"Everything shifted forever: {twist}.",
+        f"That is why {topic} still defines DC continuity and upper-tier power scaling today.",
     ]
-    min_words_per_line = 14
-    pad_tokens = ["across", "canonical", "dc", "comic", "continuity", "arcs"]
+    min_words_per_line = 13
+    pad_tokens = ["across", "modern", "dc", "comics", "continuity"]
     padded_lines = []
     for ln in raw_lines:
         words = ln.split()
@@ -165,18 +183,18 @@ def build_fallback_script(row_info: TopicRow) -> ScriptData:
 
     presets = ["mapStrike", "dossierOpen", "evidenceSplit", "timelineShift", "verdictStamp"]
     scene_angles = [
-        f"Dramatic wide graphic-novel comic-ink illustration of a shadowed gothic skyline and lightning storm evoking {topic}, bold hand-inked shadows",
-        f"Moody comic-ink war-room light table with unmarked tactical maps, glowing artifact silhouette, and dossiers linked to {topic} ({year})",
-        f"Dynamic low-angle graphic-novel comic-ink action silhouette channeling raw cosmic energy from {mystery[:55]}, chiaroscuro ink hatching",
-        f"Split-lighting comic-ink character silhouette confronting a towering cosmic anomaly representing {twist[:55]}, high-contrast ink shadows",
-        f"Atmospheric wide graphic-novel comic-ink twilight vista over an obsidian citadel and celestial horizon honoring {topic} ({year})",
+        f"Dramatic wide graphic-novel comic-ink illustration of a shadowed gothic skyline and red lightning storm evoking {topic}, bold hand-inked shadows",
+        f"Moody comic-ink underground bunker chamber with tactical holograms and shadowed figures linked to {topic} ({year}), dramatic overhead rim lighting",
+        f"Dynamic low-angle graphic-novel comic-ink action scene showing raw cosmic energy erupting from {_trim_words(mystery, 52, 9)}, chiaroscuro ink hatching",
+        f"Split-lighting comic-ink warrior silhouette confronting a towering armored menace representing {_trim_words(twist, 52, 9)}, high-contrast ink shadows",
+        f"Atmospheric wide graphic-novel comic-ink storm vista over an obsidian citadel and burning sky honoring {topic} ({year})",
     ]
-    lines_out = [{"text": ln, "display": ln, "pause_after": 0.05} for ln in raw_lines]
+    lines_out = [{"text": ln, "display": ln, "pause_after": 0.04} for ln in raw_lines]
     shots_out = [
         {
             "lineIndex": i,
             "preset": presets[i % len(presets)],
-            "headline": raw_lines[i][:42].upper(),
+            "headline": _trim_words(raw_lines[i], 42, 7).upper(),
             "visual_prompt": _ensure_safe_comic_prompt(scene_angles[i % len(scene_angles)], scene_angles[0]),
         }
         for i in range(len(raw_lines))
@@ -225,8 +243,8 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: TopicRow) ->
         if not txt:
             continue
         words = txt.split()
-        if len(words) > 20:
-            txt = " ".join(words[:20])
+        if len(words) > 26:
+            txt = " ".join(words[:26])
             disp = txt
         total_words += len(txt.split())
         norm_lines.append(ScriptLine(text=txt, display=disp or txt, pause_after=pause))
@@ -266,7 +284,7 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: TopicRow) ->
             preset = cand
         prev_preset = preset
 
-        headline = str(s.get("headline") or line_obj.display).strip()[:44].upper()
+        headline = _trim_words(str(s.get("headline") or line_obj.display), 44, 7).upper()
         fallback_scene = (
             f"Original graphic-novel comic-ink scene for {topic_val} ({cat_val}) illustrating: {line_obj.text}"
         )

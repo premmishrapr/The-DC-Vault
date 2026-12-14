@@ -165,6 +165,7 @@ jobs:
             output/thumbnail.jpg
             data/script.json
             data/lines.json
+            cache/episode_shots/manifest.json
           if-no-files-found: ignore
           retention-days: 7
 

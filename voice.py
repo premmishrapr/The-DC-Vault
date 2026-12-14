@@ -440,6 +440,7 @@ async def build_voice_and_timings(
         "rate": rate,
         "pitch": pitch,
         "sample_rate": SAMPLE_RATE,
+        "synthetic": synthetic,
         "total_duration": total_duration,
         "line_count": len(compiled_lines),
         "lines": compiled_lines,

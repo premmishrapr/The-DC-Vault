@@ -49,6 +49,7 @@ class SceneGenerator:
         voice_timings: VoiceTimings,
         out_dir: Path | None = None,
         dry_run: bool = False,
+        allow_fallback: bool = False,
     ) -> SceneManifest:
         """
         Generate scene images for each shot.
@@ -58,6 +59,7 @@ class SceneGenerator:
             voice_timings: Voice timings with line data
             out_dir: Output directory (default: config.shots_dir)
             dry_run: If True, skip external API calls (use fallback only)
+            allow_fallback: If True, permit visual fallback when AI providers fail (e.g., preview dry-run)
 
         Returns:
             SceneManifest with generated shot files
@@ -93,18 +95,21 @@ class SceneGenerator:
             "--out-dir", str(out_dir),
             "--model", self.config.pollinations_image_model,
         ]
-        if not dry_run:
+        if not dry_run and not allow_fallback:
             cmd.append("--strict")
 
-        # Set environment for dry-run vs live Pollinations generation
+        # Set environment for dry-run vs AI generation
         env = os.environ.copy()
         if dry_run:
-            env["POLLINATIONS_API_KEY"] = ""  # Force fallback
+            env["POLLINATIONS_API_KEY"] = ""  # Force offline fallback
+            env["GEMINI_API_KEY"] = ""
             env["DRY_RUN"] = "true"
         else:
             if self.config.pollinations_api_key:
                 env["POLLINATIONS_API_KEY"] = self.config.pollinations_api_key.strip()
-            env["DRY_RUN"] = "false"
+            if self.config.gemini_api_key:
+                env["GEMINI_API_KEY"] = self.config.gemini_api_key.strip()
+            env["DRY_RUN"] = "true" if allow_fallback else "false"
 
         try:
             result = subprocess.run(
@@ -129,11 +134,15 @@ class SceneGenerator:
         import json
         manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
         shots_list = manifest_data.get("shots", [])
-        if not dry_run:
-            fallback_shots = [s.get("index") for s in shots_list if s.get("source") != "pollinations"]
+        if not dry_run and not allow_fallback:
+            fallback_shots = [
+                s.get("index")
+                for s in shots_list
+                if s.get("source") not in ("pollinations", "gemini_image")
+            ]
             if fallback_shots:
                 raise SceneGeneratorError(
-                    f"Live mode forbids fallback scene images (shots {fallback_shots}); Pollinations must succeed."
+                    f"Live mode forbids fallback scene images (shots {fallback_shots}); AI generation must succeed."
                 )
 
         # Convert to SceneManifest model

@@ -293,6 +293,9 @@ async function main() {
 
   const scriptData = JSON.parse(fs.readFileSync(opts.script, 'utf-8'));
   const linesData = JSON.parse(fs.readFileSync(opts.lines, 'utf-8'));
+  if (linesData.synthetic && String(process.env.DRY_RUN || '').toLowerCase() === 'false') {
+    throw new Error('Refusing to render synthetic fallback audio in live mode (DRY_RUN=false).');
+  }
   const expectedShots = Math.max(
     (linesData.lines || []).length,
     (scriptData.shots || []).length,

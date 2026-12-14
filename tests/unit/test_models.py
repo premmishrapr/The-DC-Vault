@@ -30,8 +30,8 @@ class TestTopicRow:
     def test_minimal(self):
         row = TopicRow(sheet_id="s", tab_name="t", row_number=1, sr_no="1", topic="Test")
         assert row.topic == "Test"
-        assert row.category == "Dark History & Geopolitics"
-        assert row.year == "Classified Archive"
+        assert row.category == "DC Comics Lore & Breakdowns"
+        assert row.year == "DC Continuity"
         assert row.status == "Pending"
 
     def test_full(self):

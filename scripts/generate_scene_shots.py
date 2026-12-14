@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import math
 import os
@@ -23,6 +24,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 WIDTH = 1080
 HEIGHT = 1920
 FALLBACK_MODELS = ["flux", "turbo", "flux-realism"]
+GEMINI_IMAGE_MODELS = ["gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"]
+IMAGEN_MODELS = ["imagen-3.0-generate-002", "imagen-4.0-fast-generate-001"]
 
 
 def build_scene_prompt(script_data: dict[str, Any], shot: dict[str, Any], line_text: str) -> str:
@@ -68,6 +71,19 @@ def build_scene_prompt(script_data: dict[str, Any], shot: dict[str, Any], line_t
 
 
 
+def _save_validated_jpg(raw_bytes: bytes, dest_jpg: Path) -> bool:
+    if not raw_bytes or len(raw_bytes) < 4096:
+        raise RuntimeError(f"Response too small ({len(raw_bytes) if raw_bytes else 0} bytes)")
+    with Image.open(io.BytesIO(raw_bytes)) as im:
+        rgb = im.convert("RGB")
+        if max(ImageStat.Stat(rgb).stddev) < 8.0:
+            raise RuntimeError("Generated image appears blank/uniform")
+        if rgb.size != (WIDTH, HEIGHT):
+            rgb = rgb.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        rgb.save(dest_jpg, format="JPEG", quality=92, optimize=True)
+    return dest_jpg.exists() and dest_jpg.stat().st_size > 2048
+
+
 def fetch_pollinations_image(
     prompt: str,
     dest_jpg: Path,
@@ -87,47 +103,108 @@ def fetch_pollinations_image(
     ]
     if api_key:
         params.append(f"key={urllib.parse.quote(api_key)}")
-    url = f"https://image.pollinations.ai/prompt/{encoded}?{'&'.join(params)}"
+    query = "&".join(params)
+    endpoints = []
+    if api_key:
+        endpoints.append(f"https://gen.pollinations.ai/image/{encoded}?{query}")
+    endpoints.append(f"https://image.pollinations.ai/prompt/{encoded}?{query}")
 
-    tmp_raw = dest_jpg.with_suffix(".raw")
-    for attempt in range(1, retries + 1):
-        try:
-            headers = {"User-Agent": "TheDCVaultPipeline/1.0"}
-            if api_key:
-                headers["Authorization"] = f"Bearer {api_key}"
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=45) as resp:
-                data = resp.read()
-            if not data or len(data) < 4096:
-                raise RuntimeError(f"Response too small ({len(data)} bytes)")
-            tmp_raw.write_bytes(data)
-            with Image.open(tmp_raw) as im:
-                rgb = im.convert("RGB")
-                if max(ImageStat.Stat(rgb).stddev) < 8.0:
-                    raise RuntimeError("Generated image appears blank/uniform")
-                if rgb.size != (WIDTH, HEIGHT):
-                    rgb = rgb.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-                rgb.save(dest_jpg, format="JPEG", quality=90, optimize=True)
-            tmp_raw.unlink(missing_ok=True)
-            if dest_jpg.exists() and dest_jpg.stat().st_size > 2048:
-                return True
-        except urllib.error.HTTPError as exc:
-            tmp_raw.unlink(missing_ok=True)
-            print(f"[shots] HTTP {exc.code} on model={model} seed={seed} ({exc.reason})")
-            if exc.code == 401:
-                return False
-            if exc.code == 402 and not api_key:
-                return False
-            if attempt < retries:
-                time.sleep(cooldown_sec * attempt)
-        except Exception as exc:  # noqa: BLE001
-            tmp_raw.unlink(missing_ok=True)
-            print(
-                f"[shots] Attempt {attempt}/{retries} failed on model={model} seed={seed} ({exc})",
-            )
-            if attempt < retries:
-                time.sleep(cooldown_sec * attempt)
+    for url in endpoints:
+        for attempt in range(1, retries + 1):
+            try:
+                headers = {"User-Agent": "TheDCVaultPipeline/1.0"}
+                if api_key:
+                    headers["Authorization"] = f"Bearer {api_key}"
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=45) as resp:
+                    data = resp.read()
+                if _save_validated_jpg(data, dest_jpg):
+                    return True
+            except urllib.error.HTTPError as exc:
+                print(f"[shots] HTTP {exc.code} on {url.split('/')[2]} model={model} seed={seed} ({exc.reason})")
+                if exc.code in (401, 403):
+                    break
+                if exc.code == 402 and not api_key:
+                    break
+                if attempt < retries:
+                    time.sleep(cooldown_sec * attempt)
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    f"[shots] Attempt {attempt}/{retries} failed on model={model} seed={seed} ({exc})",
+                )
+                if attempt < retries:
+                    time.sleep(cooldown_sec * attempt)
     return False
+
+
+def fetch_gemini_image_with_fallback(
+    prompt: str,
+    dest_jpg: Path,
+    gemini_api_key: str,
+    retries: int = 2,
+    cooldown_sec: float = 2.0,
+) -> tuple[bool, str]:
+    """Generate 9:16 DC comic-ink art via Gemini Native Image / Imagen models."""
+    if not gemini_api_key:
+        return False, ""
+    try:
+        from google import genai
+        from google.genai import types as genai_types
+    except Exception as exc:  # noqa: BLE001
+        print(f"[shots] google-genai import unavailable ({exc})")
+        return False, ""
+
+    client = genai.Client(api_key=gemini_api_key)
+
+    for model_name in GEMINI_IMAGE_MODELS:
+        for attempt in range(1, retries + 1):
+            try:
+                cfg_kwargs: dict[str, Any] = {"response_modalities": ["IMAGE"]}
+                if hasattr(genai_types, "ImageConfig"):
+                    cfg_kwargs["image_config"] = genai_types.ImageConfig(aspect_ratio="9:16")
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=genai_types.GenerateContentConfig(**cfg_kwargs),
+                )
+                for cand in getattr(response, "candidates", []) or []:
+                    parts = getattr(getattr(cand, "content", None), "parts", []) or []
+                    for part in parts:
+                        inline = getattr(part, "inline_data", None)
+                        raw_bytes = getattr(inline, "data", None) if inline else None
+                        if raw_bytes and _save_validated_jpg(raw_bytes, dest_jpg):
+                            return True, model_name
+                raise RuntimeError("No image bytes returned in Gemini response")
+            except Exception as exc:  # noqa: BLE001
+                msg = str(exc)
+                print(f"[shots] Gemini image attempt {attempt}/{retries} failed ({model_name}): {msg}")
+                if "404" in msg or "not found" in msg.lower() or "not_found" in msg.lower():
+                    break
+                if attempt < retries:
+                    time.sleep(cooldown_sec * attempt)
+
+    if hasattr(genai_types, "GenerateImagesConfig"):
+        for imagen_model in IMAGEN_MODELS:
+            try:
+                resp = client.models.generate_images(
+                    model=imagen_model,
+                    prompt=prompt,
+                    config=genai_types.GenerateImagesConfig(
+                        number_of_images=1,
+                        aspect_ratio="9:16",
+                        output_mime_type="image/jpeg",
+                    ),
+                )
+                imgs = getattr(resp, "generated_images", []) or []
+                for g_img in imgs:
+                    img_obj = getattr(g_img, "image", None)
+                    raw_bytes = getattr(img_obj, "image_bytes", None) if img_obj else None
+                    if raw_bytes and _save_validated_jpg(raw_bytes, dest_jpg):
+                        return True, imagen_model
+            except Exception as exc:  # noqa: BLE001
+                print(f"[shots] Imagen failed ({imagen_model}): {exc}")
+
+    return False, ""
 
 
 def fetch_pollinations_with_fallback(
@@ -299,10 +376,12 @@ def generate_shots_for_episode(
     shots = script_data.get("shots") or []
 
     count = max(len(lines), len(shots), 1)
-    api_key = (os.getenv("POLLINATIONS_API_KEY") or "").strip()
-    if strict_live and not api_key:
+    pollinations_key = (os.getenv("POLLINATIONS_API_KEY") or "").strip()
+    gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if strict_live and not (pollinations_key or gemini_key):
         raise RuntimeError(
-            "POLLINATIONS_API_KEY is required in live mode (DRY_RUN=false); refusing to use fallback drawings."
+            "POLLINATIONS_API_KEY or GEMINI_API_KEY is required in live mode (DRY_RUN=false); "
+            "refusing to use fallback drawings."
         )
     base_seed = abs(hash(f"{script_data.get('case_id', '')}:{script_data.get('topic', '')}")) % 900000
 
@@ -321,23 +400,51 @@ def generate_shots_for_episode(
         seed = base_seed + idx * 97 + 13
 
         print(f"[shots] [{idx + 1}/{count}] Generating scene -> {dest_jpg.name}")
-        ok, used_model = fetch_pollinations_with_fallback(
-            prompt=prompt,
-            dest_jpg=dest_jpg,
-            seed=seed,
-            primary_model=model,
-            api_key=api_key,
-        )
+        ok = False
+        used_model = model
         source = "pollinations"
+
+        if pollinations_key:
+            ok, used_model = fetch_pollinations_with_fallback(
+                prompt=prompt,
+                dest_jpg=dest_jpg,
+                seed=seed,
+                primary_model=model,
+                api_key=pollinations_key,
+            )
+
+        if not ok and gemini_key:
+            ok, used_model = fetch_gemini_image_with_fallback(
+                prompt=prompt,
+                dest_jpg=dest_jpg,
+                gemini_api_key=gemini_key,
+            )
+            if ok:
+                source = "gemini_image"
+
+        if not ok and not pollinations_key:
+            ok, used_model = fetch_pollinations_with_fallback(
+                prompt=prompt,
+                dest_jpg=dest_jpg,
+                seed=seed,
+                primary_model=model,
+                api_key="",
+                retries=1,
+            )
+            if ok:
+                source = "pollinations"
+
         if not ok:
             if strict_live:
                 raise RuntimeError(
-                    f"Pollinations failed for shot {idx + 1}/{count} across models ({FALLBACK_MODELS}); "
+                    f"AI scene generation failed for shot {idx + 1}/{count} "
+                    f"(Pollinations models {FALLBACK_MODELS} and Gemini Image); "
                     "failing fast instead of using fallback art in live mode."
                 )
             print(f"[shots] [{idx + 1}/{count}] Using visual fallback for {dest_jpg.name}")
             render_fallback_scene_jpg(dest_jpg, idx, str(script_data.get("topic") or ""), line_text)
             source = "fallback"
+            used_model = "fallback-pil"
 
         manifest.append({
             "index": idx,

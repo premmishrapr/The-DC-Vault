@@ -100,6 +100,8 @@ class VoiceSynthesizer:
                 )
             )
             if not dry_run:
+                if result.get("synthetic"):
+                    raise VoiceSynthesizerError("Synthetic audio is forbidden in live mode.")
                 validate_audio_audible(mix_out_path)
         except Exception as e:
             raise VoiceSynthesizerError(f"Voice synthesis failed: {e}") from e
