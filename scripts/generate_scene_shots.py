@@ -10,6 +10,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import time
 import urllib.error
@@ -80,6 +81,20 @@ def build_scene_prompt(script_data: dict[str, Any], shot: dict[str, Any], line_t
 
 
 
+def _sanitize_error(err: Any, secrets: tuple[str, ...] = ()) -> str:
+    """Redact API keys, Bearer tokens, and ?key= query parameters before logging."""
+    msg = str(err)
+    for sec in secrets:
+        s = (sec or "").strip()
+        if s:
+            msg = msg.replace(s, "[REDACTED]")
+            msg = msg.replace(urllib.parse.quote(s, safe=""), "[REDACTED]")
+    msg = re.sub(r"([?&](?:key|token|api_key)=)[^&\s]+", r"\1[REDACTED]", msg, flags=re.IGNORECASE)
+    msg = re.sub(r"(Bearer\s+)[^\s\"']+", r"\1[REDACTED]", msg, flags=re.IGNORECASE)
+    msg = re.sub(r"\b(?:AIza|sk_|pk_|sk-)[0-9A-Za-z_\-]{10,}", "[REDACTED]", msg)
+    return msg
+
+
 def _save_validated_jpg(raw_bytes: bytes, dest_jpg: Path) -> bool:
     if not raw_bytes or len(raw_bytes) < 4096:
         raise RuntimeError(f"Response too small ({len(raw_bytes) if raw_bytes else 0} bytes)")
@@ -110,8 +125,6 @@ def fetch_pollinations_image(
         f"seed={seed}",
         "nologo=true",
     ]
-    if api_key:
-        params.append(f"key={urllib.parse.quote(api_key)}")
     query = "&".join(params)
     endpoints = []
     if api_key:
@@ -119,6 +132,7 @@ def fetch_pollinations_image(
     endpoints.append(f"https://image.pollinations.ai/prompt/{encoded}?{query}")
 
     for url in endpoints:
+        host = url.split("/")[2]
         for attempt in range(1, retries + 1):
             try:
                 headers = {"User-Agent": "TheDCVaultPipeline/1.0"}
@@ -130,7 +144,8 @@ def fetch_pollinations_image(
                 if _save_validated_jpg(data, dest_jpg):
                     return True
             except urllib.error.HTTPError as exc:
-                print(f"[shots] HTTP {exc.code} on {url.split('/')[2]} model={model} seed={seed} ({exc.reason})")
+                safe_reason = _sanitize_error(exc.reason, (api_key,))
+                print(f"[shots] HTTP {exc.code} on {host} model={model} seed={seed} ({safe_reason})")
                 if exc.code in (401, 403):
                     break
                 if exc.code == 402 and not api_key:
@@ -138,8 +153,9 @@ def fetch_pollinations_image(
                 if attempt < retries:
                     time.sleep(cooldown_sec * attempt)
             except Exception as exc:  # noqa: BLE001
+                safe_err = _sanitize_error(exc, (api_key,))
                 print(
-                    f"[shots] Attempt {attempt}/{retries} failed on model={model} seed={seed} ({exc})",
+                    f"[shots] Attempt {attempt}/{retries} failed on {host} model={model} seed={seed} ({safe_err})",
                 )
                 if attempt < retries:
                     time.sleep(cooldown_sec * attempt)
@@ -185,7 +201,7 @@ def fetch_gemini_image_with_fallback(
                             return True, model_name
                 raise RuntimeError("No image bytes returned in Gemini response")
             except Exception as exc:  # noqa: BLE001
-                msg = str(exc)
+                msg = _sanitize_error(exc, (gemini_api_key,))
                 print(f"[shots] Gemini image attempt {attempt}/{retries} failed ({model_name}): {msg}")
                 if "404" in msg or "not found" in msg.lower() or "not_found" in msg.lower():
                     break
@@ -211,7 +227,7 @@ def fetch_gemini_image_with_fallback(
                     if raw_bytes and _save_validated_jpg(raw_bytes, dest_jpg):
                         return True, imagen_model
             except Exception as exc:  # noqa: BLE001
-                print(f"[shots] Imagen failed ({imagen_model}): {exc}")
+                print(f"[shots] Imagen failed ({imagen_model}): {_sanitize_error(exc, (gemini_api_key,))}")
 
     return False, ""
 

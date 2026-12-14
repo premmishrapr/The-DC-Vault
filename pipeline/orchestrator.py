@@ -6,6 +6,7 @@ Coordinates all stages with error handling, retries, and logging.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,15 @@ from pipeline.stages import (
     Publisher,
 )
 from pipeline.dry_run import run_dry_run
+
+
+def _redact_log(text: str) -> str:
+    """Strip credentials, tokens, or spreadsheet URLs before printing to CI logs."""
+    msg = re.sub(r"(spreadsheets/)[A-Za-z0-9_\-]{12,}", r"\1[REDACTED]", text)
+    msg = re.sub(r"([?&](?:key|token|api_key|access_token|refresh_token|client_secret)=)[^&\s\"']+", r"\1[REDACTED]", msg, flags=re.IGNORECASE)
+    msg = re.sub(r"(Bearer\s+)[^\s\"']+", r"\1[REDACTED]", msg, flags=re.IGNORECASE)
+    msg = re.sub(r"\b(?:AIza|sk_|pk_|sk-|ya29\.|1//|GOCSPX-)[0-9A-Za-z_\-\.]{10,}", "[REDACTED]", msg)
+    return msg
 
 
 class OrchestratorError(Exception):
@@ -133,7 +143,7 @@ def run_pipeline(
         # Log error context
         if ctx.topic_row:
             print(f"[orchestrator] Failed at topic: {ctx.topic_row.topic}", file=sys.stderr)
-        raise OrchestratorError(f"Pipeline failed: {e}") from e
+        raise OrchestratorError(f"Pipeline failed: {_redact_log(str(e))}") from e
 
 
 def run_pipeline_dry_run(
@@ -197,7 +207,7 @@ def main() -> int:
         ctx = run_pipeline(config=config, root_dir=Path(args.config_root))
         return 0
     except Exception as e:
-        print(f"[orchestrator] Fatal: {e}", file=sys.stderr)
+        print(f"[orchestrator] Fatal: {_redact_log(str(e))}", file=sys.stderr)
         return 1
 
 
