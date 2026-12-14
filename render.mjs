@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Path: render.mjs
 /**
- * Fast 9:16 (1080x1920, 24 FPS) Multi-Scene compositor renderer for The Redacted Files.
+ * Fast 9:16 (1080x1920, 60 FPS) Multi-Scene compositor renderer for The Redacted Files.
  * Loads per-shot scene images from cache/episode_shots/shot_XX.jpg (with plate fallback)
  * and renders smooth pan/zoom + captions piped to FFmpeg.
+ * Features: Zack D. Films-style 3D peel/cutaway layers, map/route overlays, narration-synced motion.
  */
 
 import fs from 'node:fs';
@@ -20,7 +21,7 @@ const __dirname = path.dirname(__filename);
 
 const WIDTH = 1080;
 const HEIGHT = 1920;
-const FPS = 24;
+const FPS = 60;
 
 function parseCliArgs(argv) {
   const defaultWorkers = Math.min(2, Math.max(1, Number(process.env.WORKERS || 2)));
@@ -48,6 +49,12 @@ function parseCliArgs(argv) {
     else if (arg === '--max-seconds' && argv[i + 1]) opts.maxSeconds = Number(argv[++i]);
     else if (arg === '--workers' && argv[i + 1]) opts.workers = Math.min(4, Math.max(1, Number(argv[++i])));
     else if (arg === '--preview-dir' && argv[i + 1]) opts.previewDir = path.resolve(argv[++i]);
+    else if (arg === '--fps' && argv[i + 1]) {
+      const requestedFps = Number(argv[++i]);
+      if (requestedFps !== FPS) {
+        throw new Error(`Output frame rate is locked to ${FPS} fps (got ${requestedFps})`);
+      }
+    }
     else if (arg === '--cover-only') opts.coverOnly = true;
   }
   return opts;
@@ -301,7 +308,7 @@ async function main() {
     const rawDur = Number(linesData.total_duration) || 28;
     const renderDur = opts.maxSeconds ? Math.min(rawDur, opts.maxSeconds) : rawDur;
     const totalFrames = Math.max(1, Math.ceil(renderDur * FPS));
-    const workerCount = totalFrames >= 48 ? Math.min(opts.workers, Math.floor(totalFrames / 24)) : 1;
+    const workerCount = totalFrames >= FPS * 2 ? Math.min(opts.workers, Math.floor(totalFrames / FPS)) : 1;
 
     console.log(
       `[render] Rendering ${totalFrames} frames (${renderDur.toFixed(2)}s @ ${FPS} FPS, ${WIDTH}x${HEIGHT}) across ${workerCount} page worker(s)...`

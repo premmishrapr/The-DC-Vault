@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 # Path: scripts/generate_scene_shots.py
-"""Generate per-shot 1080x1920 scene images for The Redacted Files."""
+"""Generate per-shot 1080x1920 scene images for The DC Vault (DC Comics Lore & Breakdowns)."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import random
 import shutil
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -22,27 +25,46 @@ HEIGHT = 1920
 
 
 def build_scene_prompt(script_data: dict[str, Any], shot: dict[str, Any], line_text: str) -> str:
-    explicit = str(shot.get("visual_prompt") or "").strip()
+    explicit = " ".join(str(shot.get("visual_prompt") or "").split())
+    style_clause = (
+        "dark DC graphic-novel comic-ink illustration, gritty hand-inked cross-hatching, "
+        "bold black ink outlines, dramatic chiaroscuro storm rain and crimson-gold lightning rim lighting, "
+        "rich dark slate and warm amber contrast, vertical 9:16 full-bleed composition"
+    )
+    required_bans = (
+        "no text",
+        "no watermarks",
+        "no movie stills",
+        "no raw comic page scans",
+        "no copyrighted logos",
+        "no speech bubbles",
+        "no borders",
+    )
+
     if explicit:
-        style_tail = (
-            "cinematic documentary scene, detailed environment, realistic lighting, "
-            "vertical 9:16 composition, no text, no watermarks, no borders"
-        )
-        if "no text" not in explicit.lower():
-            return f"{explicit}, {style_tail}"
-        return explicit
+        lower = explicit.lower()
+        parts = [explicit]
+        if (
+            "comic-ink" not in lower
+            and "comic ink" not in lower
+            and "graphic-novel" not in lower
+            and "graphic novel" not in lower
+        ):
+            parts.append(style_clause)
+        elif "chiaroscuro" not in lower:
+            parts.append("gritty hand-inked cross-hatching, dramatic chiaroscuro rim lighting, vertical 9:16 composition")
+        missing_bans = [ban for ban in required_bans if ban not in lower]
+        if missing_bans:
+            parts.append(", ".join(missing_bans))
+        return ", ".join(parts)
 
-    topic = str(script_data.get("topic") or "historical mystery").strip()
+    topic = str(script_data.get("topic") or "DC comic lore breakdown").strip()
     year = str(script_data.get("year") or "").strip()
-    category = str(script_data.get("category") or "").strip()
+    category = str(script_data.get("category") or "DC Comics Lore").strip()
     scene_core = line_text.strip() or topic
+    ctx = f"{topic} ({year}) in {category}".strip(" ()")
+    return f"Dark graphic-novel comic-ink scene depicting: {scene_core}, context: {ctx}, {style_clause}, {', '.join(required_bans)}"
 
-    parts = [
-        f"Cinematic realistic scene depicting: {scene_core}",
-        f"Context: {topic} ({year}) in {category}".strip(" ()"),
-        "atmospheric lighting, rich environmental detail, depth of field, vertical 9:16 framing, no text, no captions, no watermark",
-    ]
-    return ", ".join(p for p in parts if p)
 
 
 def fetch_pollinations_image(
@@ -69,7 +91,7 @@ def fetch_pollinations_image(
     tmp_raw = dest_jpg.with_suffix(".raw")
     for attempt in range(1, retries + 1):
         try:
-            headers = {"User-Agent": "TheRedactedFilesPipeline/1.0"}
+            headers = {"User-Agent": "TheDCVaultPipeline/1.0"}
             if api_key:
                 headers["Authorization"] = f"Bearer {api_key}"
             req = urllib.request.Request(url, headers=headers)
@@ -86,6 +108,14 @@ def fetch_pollinations_image(
             tmp_raw.unlink(missing_ok=True)
             if dest_jpg.exists() and dest_jpg.stat().st_size > 2048:
                 return True
+        except urllib.error.HTTPError as exc:
+            tmp_raw.unlink(missing_ok=True)
+            print(f"[shots] HTTP {exc.code} for seed={seed} ({exc.reason})")
+            if exc.code in (401, 402, 403):
+                # Non-transient auth/payment error: fall back immediately without wasting retries
+                return False
+            if attempt < retries:
+                time.sleep(cooldown_sec * attempt)
         except Exception as exc:  # noqa: BLE001
             tmp_raw.unlink(missing_ok=True)
             print(
@@ -96,55 +126,127 @@ def fetch_pollinations_image(
     return False
 
 
+def _draw_jagged_lightning(
+    draw: ImageDraw.ImageDraw,
+    rng: random.Random,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    color_outer: tuple[int, int, int],
+    color_core: tuple[int, int, int],
+    width: int = 8,
+    branches: int = 2,
+) -> None:
+    pts = [(x0, y0)]
+    steps = 9
+    for i in range(1, steps):
+        t = i / steps
+        jitter = (1.0 - abs(t - 0.5)) * 125
+        px = x0 + (x1 - x0) * t + rng.uniform(-jitter, jitter)
+        py = y0 + (y1 - y0) * t + rng.uniform(-22, 22)
+        pts.append((px, py))
+    pts.append((x1, y1))
+
+    draw.line(pts, fill=color_outer, width=width + 6, joint="curve")
+    draw.line(pts, fill=color_core, width=max(2, width // 2), joint="curve")
+
+    if branches > 0:
+        for b in range(branches):
+            anchor = pts[rng.randint(2, len(pts) - 3)]
+            bx1 = anchor[0] + rng.uniform(-220, 220)
+            by1 = anchor[1] + rng.uniform(120, 320)
+            _draw_jagged_lightning(
+                draw, rng, anchor[0], anchor[1], bx1, by1, color_outer, color_core, max(3, width // 2), 0
+            )
+
+
 def render_fallback_scene_jpg(dest_jpg: Path, idx: int, topic: str, line_text: str) -> None:
-    """Rich moody visual fallback when external image generation is unavailable."""
-    img = Image.new("RGB", (WIDTH, HEIGHT), (10, 18, 32))
-    draw = ImageDraw.Draw(img)
+    """Crisp dark graphic-novel comic-ink artwork fallback (zero blur blobs, zero text)."""
+    rng = random.Random(hash((idx, topic, line_text)) & 0xFFFFFFFF)
 
     palettes = [
-        ((11, 23, 42), (30, 64, 96), (245, 158, 11)),
-        ((24, 18, 16), (68, 42, 26), (251, 191, 36)),
-        ((8, 28, 38), (22, 72, 86), (56, 189, 248)),
-        ((16, 15, 34), (48, 40, 82), (250, 204, 21)),
+        ((10, 14, 22), (24, 34, 48), (220, 62, 38), (254, 215, 110)),   # Crimson storm & gold lightning
+        ((8, 16, 28), (18, 42, 66), (38, 155, 220), (186, 230, 253)),   # Electric cyan & obsidian slate
+        ((16, 11, 18), (44, 22, 32), (234, 88, 12), (253, 224, 71)),    # Apokolips ember & amber rift
+        ((11, 15, 20), (26, 36, 44), (239, 68, 68), (250, 204, 21)),    # Gotham rain & blood moon
     ]
-    c_top, c_mid, c_accent = palettes[idx % len(palettes)]
+    c_top, c_mid, c_glow, c_bolt = palettes[idx % len(palettes)]
 
-    for y in range(HEIGHT):
+    # 1. Atmospheric gradient + storm glow
+    glow_layer = Image.new("RGB", (WIDTH, HEIGHT), c_top)
+    gdraw = ImageDraw.Draw(glow_layer)
+    for y in range(0, HEIGHT, 4):
         ratio = y / HEIGHT
         r = int(c_top[0] * (1 - ratio) + c_mid[0] * ratio)
         g = int(c_top[1] * (1 - ratio) + c_mid[1] * ratio)
         b = int(c_top[2] * (1 - ratio) + c_mid[2] * ratio)
-        draw.line([(0, y), (WIDTH, y)], fill=(r, g, b))
+        gdraw.rectangle([(0, y), (WIDTH, y + 4)], fill=(r, g, b))
 
-    # Diagonal light shafts & horizon silhouette
-    shift = (idx * 140) % 420
-    draw.polygon(
-        [(120 + shift, 0), (420 + shift, 0), (780 + shift // 2, 1350), (360 + shift // 2, 1350)],
-        fill=c_accent,
-    )
-    img = img.filter(ImageFilter.GaussianBlur(radius=42))
+    rift_cx = 640 if idx % 2 == 0 else 440
+    rift_cy = 520 + (idx % 3) * 40
+    for rad, alpha_mix in [(460, 0.25), (300, 0.55), (170, 0.85)]:
+        col = tuple(int(c_mid[k] * (1 - alpha_mix) + c_glow[k] * alpha_mix) for k in range(3))
+        gdraw.ellipse([(rift_cx - rad, rift_cy - rad), (rift_cx + rad, rift_cy + rad)], fill=col)
+
+    glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(radius=56))
+    img = glow_layer.copy()
     draw = ImageDraw.Draw(img)
 
-    horizon_y = 920 + ((idx % 3) - 1) * 70
-    draw.polygon(
-        [
-            (0, horizon_y + 120),
-            (260, horizon_y - 110),
-            (540, horizon_y + 40),
-            (840, horizon_y - 140),
-            (1080, horizon_y + 20),
-            (1080, HEIGHT),
-            (0, HEIGHT),
-        ],
-        fill=(6, 11, 20),
-    )
+    # 2. Dark comic-ink storm clouds parting around rift
+    for c_i in range(14):
+        ang = (c_i / 14.0) * math.tau
+        dist = rng.uniform(220, 480)
+        cx = rift_cx + math.cos(ang) * dist
+        cy = rift_cy + math.sin(ang) * dist * 0.65
+        cr = rng.uniform(110, 220)
+        draw.ellipse([(cx - cr, cy - cr * 0.7), (cx + cr, cy + cr * 0.7)], fill=(12, 16, 24), outline=(4, 6, 10), width=4)
 
-    # Subtle visual cue label (non-caption, scene-only)
-    cue = (line_text or topic).strip()[:48]
-    if cue:
-        draw.text((64, horizon_y + 165), cue, fill=(226, 232, 240))
+    # 3. Jagged comic-ink lightning tearing across sky
+    _draw_jagged_lightning(draw, rng, rift_cx, rift_cy - 40, rift_cx - 320, 180, c_glow, c_bolt, width=9, branches=2)
+    _draw_jagged_lightning(draw, rng, rift_cx, rift_cy, rift_cx + 340, 260, c_glow, c_bolt, width=9, branches=2)
+    _draw_jagged_lightning(draw, rng, rift_cx, rift_cy + 30, rift_cx - 80, 960, c_glow, c_bolt, width=7, branches=1)
 
-    img.save(dest_jpg, format="JPEG", quality=88)
+    # 4. Atmospheric gothic cathedral spires & skyscraper silhouettes with glowing windows
+    b_x = 0
+    while b_x < WIDTH:
+        bw = rng.randint(105, 175)
+        bh = rng.randint(520, 980)
+        by = HEIGHT - bh
+        draw.rectangle([(b_x, by), (b_x + bw, HEIGHT)], fill=(12, 17, 26), outline=(4, 6, 10), width=4)
+        # Gothic spire & arched roof detail
+        if bw > 115:
+            draw.polygon([(b_x, by), (b_x + bw // 2, by - 145), (b_x + bw, by)], fill=(10, 14, 22), outline=(4, 6, 10), width=3)
+            draw.line([(b_x + bw // 2, by - 145), (b_x + bw // 2, by - 210)], fill=(20, 28, 42), width=4)
+        # Fine architectural vertical ink ribs
+        for rx in range(b_x + 20, b_x + bw - 12, 24):
+            draw.line([(rx, by + 12), (rx, HEIGHT - 200)], fill=(18, 25, 38), width=2)
+        # Lit warm / slate gothic windows
+        for wy in range(by + 36, HEIGHT - 310, 42):
+            for wx in range(b_x + 18, b_x + bw - 24, 30):
+                if rng.random() > 0.65:
+                    wcol = c_bolt if rng.random() > 0.72 else (52, 66, 86)
+                    draw.rectangle([(wx, wy), (wx + 12, wy + 22)], fill=wcol)
+        b_x += bw - 14
+
+    # 5. Deep gothic parapet ledge foreground framing (clean dark ink silhouette, no crude shapes)
+    on_left = idx % 2 == 0
+    if on_left:
+        draw.polygon([(0, 1260), (470, 1440), (420, 1920), (0, 1920)], fill=(6, 9, 14), outline=(38, 48, 64), width=3)
+        draw.line([(0, 1260), (470, 1440)], fill=c_bolt, width=2)
+    else:
+        draw.polygon([(WIDTH, 1260), (WIDTH - 470, 1440), (WIDTH - 420, 1920), (WIDTH, 1920)], fill=(6, 9, 14), outline=(38, 48, 64), width=3)
+        draw.line([(WIDTH, 1260), (WIDTH - 470, 1440)], fill=c_bolt, width=2)
+
+    # 6. Ink cross-hatching & pouring storm rain streaks
+    for _ in range(190):
+        rx = rng.randint(0, WIDTH)
+        ry = rng.randint(0, HEIGHT)
+        rlen = rng.randint(35, 95)
+        rcol = (148, 163, 184) if rng.random() > 0.35 else c_bolt
+        draw.line([(rx, ry), (rx - int(rlen * 0.25), ry + rlen)], fill=rcol, width=1)
+
+    img.save(dest_jpg, format="JPEG", quality=90)
 
 
 def generate_shots_for_episode(
@@ -218,7 +320,7 @@ def generate_shots_for_episode(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Generate per-shot scene images for The Redacted Files.")
+    parser = argparse.ArgumentParser(description="Generate per-shot scene images for The DC Vault.")
     parser.add_argument("--script", type=Path, default=Path("data/script.json"))
     parser.add_argument("--lines", type=Path, default=Path("data/lines.json"))
     parser.add_argument("--out-dir", type=Path, default=Path("cache/episode_shots"))

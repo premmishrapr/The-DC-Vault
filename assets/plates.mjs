@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 export const PLATE_WIDTH = 1200;
 export const PLATE_HEIGHT = 2100;
 
-const CACHE_VERSION = 'v9-scene-cinema';
+const CACHE_VERSION = 'v10-dc-comic-ink';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CUSTOM_SCENES_DIR = path.resolve(__dirname, 'scenes');
@@ -83,16 +83,18 @@ function buildWarRoomBriefSvg() {
 }
 
 function buildReconNightSvg() {
-  // Mountain/terrain/sector scene with ridges & route arc
+  // Gothic rooftop gargoyle & caped silhouette facing crimson lightning storm (reference photo look)
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${PLATE_WIDTH}" height="${PLATE_HEIGHT}" viewBox="0 0 ${PLATE_WIDTH} ${PLATE_HEIGHT}">
     ${defs()}
-    <rect width="1200" height="2100" fill="url(#alpineMist)"/>
-    <circle cx="600" cy="740" r="720" fill="url(#iceGlow)"/>
-    <polygon points="-80,1180 280,660 560,940 880,580 1280,1160 1280,1650 -80,1650" fill="#1b3a54"/>
-    <polygon points="180,1240 490,780 760,1040 1060,720 1280,1240 1280,1700 180,1700" fill="#234866"/>
-    <path d="M220 980 Q560 520 940 690" fill="none" stroke="#fbbf24" stroke-width="6" stroke-dasharray="16 10" stroke-linecap="round"/>
-    <circle cx="220" cy="980" r="14" fill="#38bdf8"/>
-    <circle cx="940" cy="690" r="18" fill="#fbbf24"/>
+    <rect width="1200" height="2100" fill="url(#skyNocturne)"/>
+    <circle cx="720" cy="540" r="560" fill="url(#lampBeam)"/>
+    <path d="M720 490 L520 260 M720 490 L980 240 M720 510 L620 980" stroke="#dc2626" stroke-width="18" stroke-linecap="round" opacity="0.65" fill="none"/>
+    <path d="M720 490 L520 260 M720 490 L980 240 M720 510 L620 980" stroke="#fef08a" stroke-width="6" stroke-linecap="round" fill="none"/>
+    <polygon points="620,680 650,480 600,410 675,370 720,310 765,370 840,410 790,480 820,680" fill="#0b0e16" stroke="#fde047" stroke-width="3"/>
+    <path d="M0 1420 L0 1050 L180 1050 L240 820 L300 1050 L480 1050 L480 1190 L690 1190 L760 880 L830 1190 L1030 1190 L1030 1010 L1200 1010 L1200 1650 L0 1650 Z" fill="#0d1522" stroke="#030508" stroke-width="5"/>
+    <polygon points="0,1410 510,1620 440,2100 0,2100" fill="#06090f" stroke="#1e293b" stroke-width="4"/>
+    <path d="M220 1590 L210 1380 L250 1300 L290 1300 L330 1385 L310 1590 Z" fill="#05070c" stroke="#fde047" stroke-width="2.5"/>
+    <path d="M210 1385 L55 1510 L120 1595 L235 1545 Z" fill="#080c14" stroke="#020306" stroke-width="3"/>
   </svg>`;
 }
 

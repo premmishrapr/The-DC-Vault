@@ -3,14 +3,14 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>The Redacted Files — Multi-Scene Compositor</title>
+<title>The Redacted Files — Dark DC Graphic-Novel & Zack D. Films Compositor (60 FPS)</title>
 <style>
   html, body {
     margin: 0;
     padding: 0;
     width: 1080px;
     height: 1920px;
-    background: #050b14;
+    background: #05070c;
     overflow: hidden;
   }
 </style>
@@ -21,6 +21,7 @@
 (function () {
   const W = 1080;
   const H = 1920;
+  const FPS = 60;
   const VALID_PRESETS = new Set([
     'dossierOpen',
     'warRoomBrief',
@@ -36,10 +37,11 @@
     mapStrike: 'recon_night',
     timelineShift: 'archive_corridor',
     evidenceSplit: 'evidence_table',
-    verdictStamp: 'dossier_desk',
+    verdictStamp: 'recon_night',
   };
 
   const FONT_IMPACT = '"Impact", "Arial Black", "Liberation Sans", sans-serif';
+  const FONT_CONDENSED = '"Impact", "Arial Narrow", "Liberation Sans", sans-serif';
   const FONT_MONO = '"Liberation Mono", "DejaVu Sans Mono", Consolas, monospace';
 
   const canvas = document.getElementById('stage');
@@ -49,9 +51,33 @@
   let PLATES = {};
   let SHOT_CANVASES = [];
   let EDGE_FADE = null;
+  let RAIN_STREAKS = [];
+  let EMBERS = [];
+  let VISUAL_BEATS = [];
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
 
   function clamp01(v) {
     return v < 0 ? 0 : v > 1 ? 1 : v;
+  }
+
+  function easeOutCubic(t) {
+    const x = clamp01(t);
+    return 1 - Math.pow(1 - x, 3);
+  }
+
+  function easeOutExpo(t) {
+    const x = clamp01(t);
+    return x === 1 ? 1 : 1 - Math.pow(2, -10 * x);
   }
 
   function loadImage(src) {
@@ -79,20 +105,44 @@
     ov.height = H;
     const octx = ov.getContext('2d');
 
-    const topGrad = octx.createLinearGradient(0, 0, 0, 250);
-    topGrad.addColorStop(0, 'rgba(5, 11, 20, 0.82)');
-    topGrad.addColorStop(1, 'rgba(5, 11, 20, 0)');
+    // Subtle top gradient behind DC LORE FILE badge
+    const topGrad = octx.createLinearGradient(0, 0, 0, 220);
+    topGrad.addColorStop(0, 'rgba(4, 6, 11, 0.85)');
+    topGrad.addColorStop(1, 'rgba(4, 6, 11, 0)');
     octx.fillStyle = topGrad;
-    octx.fillRect(0, 0, W, 250);
+    octx.fillRect(0, 0, W, 220);
 
-    const botGrad = octx.createLinearGradient(0, 1220, 0, H);
-    botGrad.addColorStop(0, 'rgba(5, 11, 20, 0)');
-    botGrad.addColorStop(0.5, 'rgba(5, 11, 20, 0.62)');
-    botGrad.addColorStop(1, 'rgba(5, 11, 20, 0.88)');
+    // Rich cinematic vignette behind captions & bottom gold title banner
+    const botGrad = octx.createLinearGradient(0, 1180, 0, H);
+    botGrad.addColorStop(0, 'rgba(4, 6, 11, 0)');
+    botGrad.addColorStop(0.35, 'rgba(4, 6, 11, 0.56)');
+    botGrad.addColorStop(0.72, 'rgba(4, 6, 11, 0.82)');
+    botGrad.addColorStop(1, 'rgba(4, 6, 11, 0.94)');
     octx.fillStyle = botGrad;
-    octx.fillRect(0, 1220, W, H - 1220);
+    octx.fillRect(0, 1180, W, H - 1180);
 
     EDGE_FADE = ov;
+  }
+
+  function initParticles() {
+    const rand = mulberry32(8421);
+    RAIN_STREAKS = Array.from({ length: 85 }, () => ({
+      x: rand() * (W + 300),
+      y: rand() * H,
+      len: 48 + rand() * 85,
+      speed: 1450 + rand() * 750,
+      alpha: 0.10 + rand() * 0.18,
+      warm: rand() > 0.78,
+    }));
+
+    EMBERS = Array.from({ length: 28 }, () => ({
+      x: rand() * W,
+      y: 280 + rand() * 1250,
+      r: 2 + rand() * 3.2,
+      vx: (rand() - 0.5) * 45,
+      vy: -40 - rand() * 70,
+      alpha: 0.25 + rand() * 0.45,
+    }));
   }
 
   function wrapTextLines(context, text, maxWidth) {
@@ -112,63 +162,298 @@
     return rows;
   }
 
-  function getShots() {
+  // Split narration lines into fast Zack D. Films visual beats (every ~1.8-2.6s)
+  function buildVisualBeats() {
     const lines = STATE.lines.lines || [];
-    const total = Number(STATE.lines.total_duration) || 28;
+    const total = Number(STATE.lines.total_duration) || 24;
     const rawShots = STATE.script.shots || STATE.script.scenePlan || [];
 
     if (!lines.length) {
-      return [
-        {
-          index: 0,
-          start: 0,
-          end: total,
-          preset: 'warRoomBrief',
-          headline: STATE.script.topic || 'THE REDACTED FILES',
-        },
-      ];
+      VISUAL_BEATS = [{
+        beatIndex: 0,
+        shotIndex: 0,
+        subBeat: 0,
+        start: 0,
+        end: total,
+        preset: 'mapStrike',
+        headline: String(STATE.script.topic || 'THE REDACTED FILES').toUpperCase(),
+        zoomStart: 1.03,
+        zoomEnd: 1.12,
+        panDir: 1,
+        focusX: 0,
+        focusY: 0,
+        line: { words: [] },
+      }];
+      return;
     }
 
-    return lines.map((line, i) => {
+    const beats = [];
+    let beatCounter = 0;
+
+    lines.forEach((line, i) => {
       const s = rawShots.find((x) => Number(x.lineIndex) === i) || rawShots[i] || {};
       const nextLine = lines[i + 1];
-      const preset = VALID_PRESETS.has(s.preset) ? s.preset : 'dossierOpen';
-      return {
-        index: i,
-        start: i === 0 ? 0 : line.start,
-        end: nextLine ? nextLine.start : total,
-        preset,
-        headline: String(s.headline || line.text).slice(0, 44).toUpperCase(),
-        line,
-      };
+      const lineStart = i === 0 ? 0 : Number(line.start) || 0;
+      const lineEnd = nextLine ? Number(nextLine.start) : total;
+      const lineDur = Math.max(0.8, lineEnd - lineStart);
+      const preset = VALID_PRESETS.has(s.preset) ? s.preset : 'mapStrike';
+      const headline = String(s.headline || line.text).slice(0, 44).toUpperCase();
+
+      // Split lines > 2.7s into 2 fast Zack D. Films camera cuts so action never stalls
+      const splitCount = lineDur > 2.75 ? 2 : 1;
+      for (let sb = 0; sb < splitCount; sb += 1) {
+        const bStart = lineStart + (lineDur * sb) / splitCount;
+        const bEnd = lineStart + (lineDur * (sb + 1)) / splitCount;
+        const idx = beatCounter++;
+        const isTightCut = sb === 1 || idx % 3 === 1;
+        beats.push({
+          beatIndex: idx,
+          shotIndex: i,
+          subBeat: sb,
+          start: bStart,
+          end: bEnd,
+          preset,
+          headline,
+          zoomStart: isTightCut ? 1.14 : 1.03,
+          zoomEnd: isTightCut ? 1.24 : 1.11,
+          panDir: idx % 2 === 0 ? 1 : -1,
+          focusX: sb === 1 ? (i % 2 === 0 ? -90 : 90) : 0,
+          focusY: sb === 1 ? -120 : 0,
+          line,
+        });
+      }
     });
+
+    VISUAL_BEATS = beats;
   }
 
-  function drawMinimalHeader(shot, t, totalDuration) {
-    ctx.save();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-    ctx.fillRect(56, 72, 968, 4);
-    ctx.fillStyle = '#fbbf24';
-    ctx.fillRect(56, 72, 968 * clamp01(t / totalDuration), 4);
+  function pickVisualForBeat(beat) {
+    if (SHOT_CANVASES.length > 0) {
+      return SHOT_CANVASES[beat.shotIndex % SHOT_CANVASES.length];
+    }
+    const plateName = PLATE_MAP[beat.preset] || 'recon_night';
+    return PLATES[plateName] || null;
+  }
 
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `900 46px ${FONT_IMPACT}`;
-    const hLines = wrapTextLines(ctx, shot.headline, 968).slice(0, 2);
-    hLines.forEach((hl, i) => {
-      const hy = 96 + i * 52;
-      ctx.lineWidth = 7;
-      ctx.strokeStyle = 'rgba(4, 10, 20, 0.92)';
-      ctx.strokeText(hl, 56, hy);
-      ctx.fillStyle = i === hLines.length - 1 ? '#fde047' : '#ffffff';
-      ctx.fillText(hl, 56, hy);
+  // ---- Photo-Matched Beveled Obsidian & Metallic Gold Badge / Banner ----
+  function traceChamferRect(x, y, w, h, cut) {
+    ctx.beginPath();
+    ctx.moveTo(x + cut, y);
+    ctx.lineTo(x + w - cut, y);
+    ctx.lineTo(x + w, y + cut);
+    ctx.lineTo(x + w, y + h - cut);
+    ctx.lineTo(x + w - cut, y + h);
+    ctx.lineTo(x + cut, y + h);
+    ctx.lineTo(x, y + h - cut);
+    ctx.lineTo(x, y + cut);
+    ctx.closePath();
+  }
+
+  function drawBeveledGoldPlate(cx, cy, w, h, cut, text, fontStr, textColor) {
+    const x = cx - w / 2;
+    const y = cy - h / 2;
+
+    ctx.save();
+    // Subtle outer glow
+    ctx.shadowColor = 'rgba(245, 158, 11, 0.35)';
+    ctx.shadowBlur = 18;
+
+    traceChamferRect(x, y, w, h, cut);
+    const bgGrad = ctx.createLinearGradient(x, y, x, y + h);
+    bgGrad.addColorStop(0, '#171c26');
+    bgGrad.addColorStop(0.5, '#0b0e14');
+    bgGrad.addColorStop(1, '#141923');
+    ctx.fillStyle = bgGrad;
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+
+    // Metallic gold beveled border
+    const goldGrad = ctx.createLinearGradient(x, y, x + w, y);
+    goldGrad.addColorStop(0, '#78350f');
+    goldGrad.addColorStop(0.25, '#eab308');
+    goldGrad.addColorStop(0.5, '#fef08a');
+    goldGrad.addColorStop(0.75, '#eab308');
+    goldGrad.addColorStop(1, '#78350f');
+    ctx.strokeStyle = goldGrad;
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+
+    // Inner hairline bevel
+    traceChamferRect(x + 6, y + 6, w - 12, h - 12, Math.max(4, cut - 4));
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.25)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Top & bottom center specular notch lines (from reference photo)
+    const specGrad = ctx.createLinearGradient(cx - 120, y, cx + 120, y);
+    specGrad.addColorStop(0, 'rgba(254, 240, 138, 0)');
+    specGrad.addColorStop(0.5, 'rgba(254, 240, 138, 0.95)');
+    specGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+    ctx.fillStyle = specGrad;
+    ctx.fillRect(cx - 120, y - 1, 240, 3);
+    ctx.fillRect(cx - 120, y + h - 2, 240, 3);
+
+    // Bold condensed cream-gold label
+    ctx.font = fontStr;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#05070c';
+    ctx.fillText(text, cx + 2, cy + 3);
+    ctx.fillStyle = textColor;
+    ctx.fillText(text, cx, cy + 1);
+    ctx.restore();
+  }
+
+  function drawTopFileBadge(t, totalDuration) {
+    // Hairline top progress bar
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.16)';
+    ctx.fillRect(0, 0, W, 4);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(0, 0, W * clamp01(t / totalDuration), 4);
+
+    const sr = String(STATE.script.sr_no || '1').replace(/\D/g, '') || '1';
+    const fileLabel = `DC LORE FILE #${sr.padStart(2, '0')}`;
+    drawBeveledGoldPlate(W / 2, 68, 430, 62, 16, fileLabel, `900 34px ${FONT_CONDENSED}`, '#fef08a');
+  }
+
+  function drawBottomTitleBanner(scriptData) {
+    const rawTitle = String((scriptData && scriptData.topic) || STATE.script.topic || 'THE REDACTED FILES')
+      .replace(/#shorts/gi, '')
+      .trim()
+      .toUpperCase();
+
+    ctx.save();
+    let fontSize = 58;
+    ctx.font = `900 ${fontSize}px ${FONT_CONDENSED}`;
+    while (ctx.measureText(rawTitle).width > 860 && fontSize > 34) {
+      fontSize -= 2;
+      ctx.font = `900 ${fontSize}px ${FONT_CONDENSED}`;
+    }
+    ctx.restore();
+
+    drawBeveledGoldPlate(
+      W / 2,
+      1700,
+      964,
+      104,
+      20,
+      rawTitle,
+      `900 ${fontSize}px ${FONT_CONDENSED}`,
+      '#fde68a'
+    );
+  }
+
+  // ---- Deterministic Zack D. Films Atmospheric VFX & Cut Beats ----
+  function drawAtmosphericRainAndEmbers(t) {
+    ctx.save();
+    RAIN_STREAKS.forEach((st) => {
+      const yPos = ((st.y + st.speed * t) % (H + 200)) - 100;
+      const xPos = ((st.x - st.speed * 0.24 * t) % (W + 300) + (W + 300)) % (W + 300) - 100;
+      ctx.strokeStyle = st.warm
+        ? `rgba(253, 224, 71, ${(st.alpha * 0.75).toFixed(2)})`
+        : `rgba(203, 213, 225, ${st.alpha.toFixed(2)})`;
+      ctx.lineWidth = st.warm ? 1.8 : 1.3;
+      ctx.beginPath();
+      ctx.moveTo(xPos, yPos);
+      ctx.lineTo(xPos - st.len * 0.24, yPos + st.len);
+      ctx.stroke();
+    });
+
+    EMBERS.forEach((em) => {
+      const ex = ((em.x + em.vx * t) % W + W) % W;
+      const ey = ((em.y + em.vy * t) % H + H) % H;
+      ctx.fillStyle = `rgba(251, 146, 60, ${em.alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(ex, ey, em.r, 0, Math.PI * 2);
+      ctx.fill();
     });
     ctx.restore();
   }
 
-  function drawCleanCaptions(t) {
+  function drawZackPresetAccent(beat, p, t) {
+    ctx.save();
+    if (beat.preset === 'mapStrike' || beat.preset === 'warRoomBrief') {
+      // Crisp crimson-gold target reticle lock on focal center (no clutter boxes)
+      const cx = W / 2 + beat.focusX * 0.5;
+      const cy = 540 + beat.focusY * 0.4;
+      const r = 135 - easeOutExpo(p) * 35;
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.36)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([14, 10]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const pulseR = 24 + ((t * 95) % 85);
+      ctx.strokeStyle = `rgba(239, 68, 68, ${Math.max(0, 0.55 - (pulseR - 24) / 140).toFixed(2)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, pulseR, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (beat.preset === 'evidenceSplit') {
+      // Dynamic diagonal lightning energy slash across frame on cut
+      const slashAlpha = Math.max(0, 0.65 - p * 0.9);
+      if (slashAlpha > 0.02) {
+        ctx.strokeStyle = `rgba(253, 224, 71, ${slashAlpha.toFixed(2)})`;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(140, 260);
+        ctx.lineTo(940, 1180);
+        ctx.stroke();
+      }
+    } else if (beat.preset === 'timelineShift' && STATE.script.year) {
+      // Sleek continuity era tag cleanly seated beneath top badge
+      const slide = easeOutCubic(Math.min(1, p * 4));
+      ctx.globalAlpha = slide;
+      drawBeveledGoldPlate(
+        W / 2,
+        134,
+        290,
+        36,
+        10,
+        `ERA // ${String(STATE.script.year).toUpperCase().slice(0, 18)}`,
+        `700 18px ${FONT_MONO}`,
+        '#38bdf8'
+      );
+    } else if (beat.preset === 'verdictStamp') {
+      // Subtle crimson-amber climax aura pulse on final beat
+      const glowAlpha = 0.14 + Math.sin(t * 7) * 0.06;
+      const g = ctx.createRadialGradient(W / 2, 740, 60, W / 2, 740, 540);
+      g.addColorStop(0, `rgba(239, 68, 68, ${glowAlpha.toFixed(2)})`);
+      g.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 180, W, 1120);
+    }
+    ctx.restore();
+  }
+
+  function computeEmphasisMotion(beat, t) {
+    const words = beat.line?.words || [];
+    const emphasis = ['origin', 'doomsday', 'batman', 'superman', 'darkseid', 'omega', 'crisis', 'killed', 'secret', 'power', 'weakness', 'truth', 'canon', 'cosmic', 'destroyed'];
+    let intensity = 0;
+    words.forEach((w) => {
+      const txt = String(w.word || '').toLowerCase();
+      if (emphasis.some((k) => txt.includes(k))) {
+        const dt = t - w.start;
+        if (dt >= -0.02 && dt <= 0.35) {
+          intensity = Math.max(intensity, 1 - dt / 0.35);
+        }
+      }
+    });
+    if (intensity <= 0) return { shakeX: 0, shakeY: 0, zoomBoost: 0 };
+    return {
+      shakeX: Math.sin(t * 72) * 8 * intensity,
+      shakeY: Math.cos(t * 64) * 6 * intensity,
+      zoomBoost: 0.035 * intensity,
+    };
+  }
+
+  // ---- Zack D. Films Punchy 1-3 Word Captions ----
+  function drawZackCaptions(t) {
     const lines = STATE.lines.lines || [];
-    let activeLine = lines.find((l) => t >= l.start && t < l.end + 0.25);
+    let activeLine = lines.find((l) => t >= l.start && t < l.end + 0.2);
     if (!activeLine) {
       activeLine = [...lines].reverse().find((l) => t >= l.start) || lines[0];
     }
@@ -186,22 +471,22 @@
       else if (activeIdx > 0) activeIdx -= 1;
     }
 
-    const chunkSize = 4;
+    // Tight 3-word burst chunks (classic Zack D. Films readability)
+    const chunkSize = 3;
     const chunkStart = Math.floor(activeIdx / chunkSize) * chunkSize;
     const chunk = words.slice(chunkStart, chunkStart + chunkSize);
 
-    const maxW = 940;
     ctx.save();
-    ctx.font = `900 64px ${FONT_IMPACT}`;
-    const spaceW = 24;
+    ctx.font = `900 78px ${FONT_IMPACT}`;
+    const spaceW = 26;
     const rows = [];
     let curRow = [];
     let curWidth = 0;
 
     chunk.forEach((w, idx) => {
       const label = String(w.word || '').toUpperCase();
-      const tw = ctx.measureText(label).width + 14;
-      if (curRow.length && curWidth + spaceW + tw > maxW) {
+      const tw = ctx.measureText(label).width + 10;
+      if (curRow.length && curWidth + spaceW + tw > 920) {
         rows.push({ items: curRow, width: curWidth });
         curRow = [{ label, tw, globalIdx: chunkStart + idx, w }];
         curWidth = tw;
@@ -212,45 +497,39 @@
     });
     if (curRow.length) rows.push({ items: curRow, width: curWidth });
 
-    const baseY = 1350;
+    const baseY = rows.length > 1 ? 1360 : 1410;
     rows.forEach((row, rIdx) => {
       let rx = (W - row.width) / 2;
-      const ry = baseY + rIdx * 88;
+      const ry = baseY + rIdx * 96;
       row.items.forEach((item) => {
         const isAct = item.globalIdx === activeIdx && t >= item.w.start - 0.04;
-        const isSpoken = item.globalIdx < activeIdx;
+        const scale = isAct ? 1.09 : 1.0;
 
-        ctx.textAlign = 'left';
+        ctx.save();
+        ctx.translate(rx + item.tw / 2, ry);
+        ctx.scale(scale, scale);
+        ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.lineWidth = 9;
-        ctx.strokeStyle = 'rgba(4, 10, 20, 0.95)';
-        ctx.strokeText(item.label, rx + 7, ry + 3);
 
-        ctx.fillStyle = isAct ? '#fde047' : isSpoken ? '#e2e8f0' : '#ffffff';
-        ctx.fillText(item.label, rx + 7, ry);
+        ctx.lineWidth = 14;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#04060b';
+        ctx.strokeText(item.label, 0, 3);
+
+        ctx.fillStyle = isAct ? '#facc15' : '#ffffff';
+        ctx.fillText(item.label, 0, 0);
+        ctx.restore();
+
         rx += item.tw + spaceW;
       });
     });
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    ctx.font = `700 18px ${FONT_MONO}`;
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
-    ctx.fillText(`THE REDACTED FILES  •  ${String(STATE.script.year || 'ARCHIVE').toUpperCase()}`, W / 2, 1815);
     ctx.restore();
-  }
-
-  function pickVisualForShot(shot) {
-    if (SHOT_CANVASES.length > 0) {
-      return SHOT_CANVASES[shot.index % SHOT_CANVASES.length];
-    }
-    const plateName = PLATE_MAP[shot.preset] || 'war_room_brief';
-    return PLATES[plateName] || null;
   }
 
   window.initCompositor = async function ({ plateDataUrls, shotDataUrls, script, lines }) {
     STATE = { script: script || {}, lines: lines || {} };
     buildEdgeFade();
+    initParticles();
     PLATES = {};
     for (const [name, dataUrl] of Object.entries(plateDataUrls || {})) {
       const off = await toOffscreenCanvas(dataUrl, 1200, 2100);
@@ -261,28 +540,32 @@
       const off = await toOffscreenCanvas(url, W, H);
       if (off) SHOT_CANVASES.push(off);
     }
+    buildVisualBeats();
   };
 
   window.renderFrameToJpeg = function (tSec) {
     const t = Math.max(0, Number(tSec) || 0);
-    const total = Number(STATE.lines.total_duration) || 28;
+    const total = Number(STATE.lines.total_duration) || 24;
 
-    const shots = getShots();
-    const activeShot = shots.find((s) => t >= s.start && t < s.end) || shots[shots.length - 1];
-    const shotDur = Math.max(0.5, activeShot.end - activeShot.start);
-    const p = clamp01((t - activeShot.start) / shotDur);
+    if (!VISUAL_BEATS.length) buildVisualBeats();
+    const beat = VISUAL_BEATS.find((b) => t >= b.start && t < b.end) || VISUAL_BEATS[VISUAL_BEATS.length - 1];
+    const beatDur = Math.max(0.4, beat.end - beat.start);
+    const p = clamp01((t - beat.start) / beatDur);
 
-    ctx.fillStyle = '#050b14';
+    ctx.fillStyle = '#05070c';
     ctx.fillRect(0, 0, W, H);
 
-    const visual = pickVisualForShot(activeShot);
+    const visual = pickVisualForBeat(beat);
     if (visual) {
-      const zoom = 1.04 + p * 0.12;
-      const dir = activeShot.index % 2 === 0 ? 1 : -1;
-      const panX = dir * (p - 0.5) * 64;
-      const panY = (0.5 - p) * 42;
+      // Snappy Zack D. Films whip-zoom cut entry + continuous push
+      const cutSnap = p < 0.14 ? (1 - easeOutExpo(p / 0.14)) * 0.12 : 0;
+      const motion = computeEmphasisMotion(beat, t);
+      const camZoom = beat.zoomStart + (beat.zoomEnd - beat.zoomStart) * easeOutCubic(p) + cutSnap + motion.zoomBoost;
 
-      const scaleToCover = Math.max(W / visual.width, H / visual.height) * zoom;
+      const panX = beat.panDir * (p - 0.5) * 48 + beat.focusX * easeOutCubic(p) + motion.shakeX;
+      const panY = (0.5 - p) * 32 + beat.focusY * easeOutCubic(p) + motion.shakeY;
+
+      const scaleToCover = Math.max(W / visual.width, H / visual.height) * camZoom;
       const drawW = visual.width * scaleToCover;
       const drawH = visual.height * scaleToCover;
 
@@ -292,22 +575,34 @@
       ctx.restore();
     }
 
+    // Dynamic rain, embers, and preset accents
+    drawAtmosphericRainAndEmbers(t);
+    drawZackPresetAccent(beat, p, t);
+
+    // Subtle 2-frame flash on hard cut
+    const cutElapsed = t - beat.start;
+    if (beat.beatIndex > 0 && cutElapsed >= 0 && cutElapsed < 0.05) {
+      ctx.fillStyle = `rgba(254, 240, 138, ${(0.22 * (1 - cutElapsed / 0.05)).toFixed(2)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+
     if (EDGE_FADE) ctx.drawImage(EDGE_FADE, 0, 0);
 
-    drawMinimalHeader(activeShot, t, total);
-    drawCleanCaptions(t);
+    drawTopFileBadge(t, total);
+    drawZackCaptions(t);
+    drawBottomTitleBanner(STATE.script);
 
     return canvas.toDataURL('image/jpeg', 0.90).slice(23);
   };
 
   window.renderCoverToJpeg = function (scriptData) {
     const s = scriptData || STATE.script || {};
-    ctx.fillStyle = '#050b14';
+    ctx.fillStyle = '#05070c';
     ctx.fillRect(0, 0, W, H);
 
     const visual = SHOT_CANVASES[0] || PLATES.recon_night || PLATES.war_room_brief || PLATES.dossier_desk;
     if (visual) {
-      const scaleToCover = Math.max(W / visual.width, H / visual.height) * 1.08;
+      const scaleToCover = Math.max(W / visual.width, H / visual.height) * 1.10;
       const drawW = visual.width * scaleToCover;
       const drawH = visual.height * scaleToCover;
       ctx.save();
@@ -316,45 +611,14 @@
       ctx.restore();
     }
 
+    drawAtmosphericRainAndEmbers(0.45);
     if (EDGE_FADE) ctx.drawImage(EDGE_FADE, 0, 0);
 
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.font = `900 28px ${FONT_MONO}`;
-    ctx.fillStyle = '#fde047';
-    ctx.fillText('THE REDACTED FILES', W / 2, 104);
+    const sr = String(s.sr_no || '1').replace(/\D/g, '') || '1';
+    drawBeveledGoldPlate(W / 2, 68, 460, 64, 16, `DC LORE FILE #${sr.padStart(2, '0')}`, `900 34px ${FONT_CONDENSED}`, '#fef08a');
+    drawBottomTitleBanner(s);
 
-    const idx = Number(s.coverLineIndex ?? 0);
-    const coverLineObj = Array.isArray(s.lines) && s.lines[idx] ? s.lines[idx] : null;
-    const rawHook =
-      (coverLineObj && (coverLineObj.display || coverLineObj.text || coverLineObj)) ||
-      s.topic ||
-      'CASE FILE EXPOSED';
-    const shortHook = String(rawHook)
-      .replace(/#shorts/gi, '')
-      .replace(/[^\w\s'-]/g, ' ')
-      .trim()
-      .split(/\s+/)
-      .slice(0, 5)
-      .join(' ')
-      .toUpperCase();
-
-    ctx.font = `900 102px ${FONT_IMPACT}`;
-    const rows = wrapTextLines(ctx, shortHook, 940).slice(0, 3);
-    const startY = 1255;
-
-    rows.forEach((row, rIdx) => {
-      const ry = startY + rIdx * 112;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ctx.lineWidth = 10;
-      ctx.strokeStyle = 'rgba(4, 10, 20, 0.95)';
-      ctx.strokeText(row, W / 2, ry);
-      ctx.fillStyle = rIdx === rows.length - 1 ? '#fde047' : '#ffffff';
-      ctx.fillText(row, W / 2, ry);
-    });
-
-    return canvas.toDataURL('image/jpeg', 0.94).slice(23);
+    return canvas.toDataURL('image/jpeg', 0.92).slice(23);
   };
 })();
 </script>
