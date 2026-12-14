@@ -255,6 +255,30 @@ async function renderShardWorker({
   }
 }
 
+async function verifyAudioIsAudible(audioPath) {
+  const stats = fs.statSync(audioPath);
+  if (stats.size < 1024) {
+    throw new Error(`Audio file is empty or too small: ${audioPath}`);
+  }
+  const proc = spawn('ffmpeg', ['-v', 'info', '-i', audioPath, '-af', 'volumedetect', '-f', 'null', '-'], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let log = '';
+  proc.stderr.on('data', (c) => { log += c.toString(); });
+  const [code] = await once(proc, 'close');
+  if (code !== 0) {
+    throw new Error(`Audio check failed on ${audioPath} (exit ${code}):\n${log}`);
+  }
+  const maxMatch = log.match(/max_volume:\s*([-\d.]+)\s*dB/);
+  const meanMatch = log.match(/mean_volume:\s*([-\d.]+)\s*dB/);
+  const maxDb = maxMatch ? Number(maxMatch[1]) : -100;
+  const meanDb = meanMatch ? Number(meanMatch[1]) : -100;
+  console.log(`[render] Verified audio (${path.basename(audioPath)}): mean=${meanDb} dB, max=${maxDb} dB`);
+  if (maxDb < -30 || meanDb < -45) {
+    throw new Error(`Refusing to mux silent audio (${audioPath}: mean=${meanDb} dB, max=${maxDb} dB)`);
+  }
+}
+
 async function main() {
   const opts = parseCliArgs(process.argv);
 
@@ -262,6 +286,9 @@ async function main() {
   if (!fs.existsSync(opts.lines)) throw new Error(`Lines JSON not found: ${opts.lines}`);
   if (!opts.coverOnly && !fs.existsSync(opts.audio)) {
     throw new Error(`Mixed audio not found: ${opts.audio}`);
+  }
+  if (!opts.coverOnly) {
+    await verifyAudioIsAudible(opts.audio);
   }
 
   const scriptData = JSON.parse(fs.readFileSync(opts.script, 'utf-8'));

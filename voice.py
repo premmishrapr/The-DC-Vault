@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import wave
@@ -20,6 +21,7 @@ from typing import Any
 import edge_tts
 
 DEFAULT_VOICE = "en-US-AndrewNeural"
+FALLBACK_VOICES = ("en-US-GuyNeural", "en-US-ChristopherNeural")
 DEFAULT_RATE = "+14%"
 DEFAULT_PITCH = "-2Hz"
 SAMPLE_RATE = 48000
@@ -110,6 +112,63 @@ def _split_boundary_event(word_text: str, start_s: float, dur_s: float) -> list[
     return out
 
 
+def _pcm_rms(pcm: bytes) -> float:
+    """Compute RMS amplitude of mono 16-bit PCM bytes."""
+    n_samples = len(pcm) // 2
+    if n_samples <= 0:
+        return 0.0
+    samples = struct.unpack(f"<{n_samples}h", pcm[: n_samples * 2])
+    mean_sq = sum(s * s for s in samples) / n_samples
+    return mean_sq ** 0.5
+
+
+def validate_audio_audible(
+    audio_path: Path,
+    min_mean_db: float = -45.0,
+    min_max_db: float = -30.0,
+) -> dict[str, float]:
+    """Validate audio stream exists and is non-silent via FFmpeg volumedetect."""
+    if not audio_path.exists() or audio_path.stat().st_size < 1024:
+        raise RuntimeError(f"Audio output missing or too small: {audio_path}")
+
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "info",
+            "-i",
+            str(audio_path),
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"FFmpeg volumedetect failed on {audio_path}: {proc.stderr.strip()}")
+
+    mean_match = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", proc.stderr)
+    max_match = re.search(r"max_volume:\s*([-\d.]+)\s*dB", proc.stderr)
+    if not mean_match or not max_match:
+        raise RuntimeError(f"Could not parse volumedetect metrics for {audio_path}")
+
+    mean_db = float(mean_match.group(1))
+    max_db = float(max_match.group(1))
+    print(f"[voice] Audio audit ({audio_path.name}): mean_volume={mean_db:.1f} dB, max_volume={max_db:.1f} dB")
+
+    if mean_db < min_mean_db or max_db < min_max_db:
+        raise RuntimeError(
+            f"Silent or muted audio detected in {audio_path} "
+            f"(mean={mean_db:.1f} dB < {min_mean_db} dB or max={max_db:.1f} dB < {min_max_db} dB)."
+        )
+    return {"mean_volume_db": mean_db, "max_volume_db": max_db}
+
+
 async def synthesize_line_edge_tts(
     text: str,
     mp3_path: Path,
@@ -118,43 +177,49 @@ async def synthesize_line_edge_tts(
     pitch: str = DEFAULT_PITCH,
 ) -> list[dict[str, Any]]:
     use_boundary = _supports_boundary_param()
-    last_err: Exception | None = None
+    voice_chain: list[str] = [voice]
+    for fb in FALLBACK_VOICES:
+        if fb not in voice_chain:
+            voice_chain.append(fb)
 
-    for attempt in range(1, MAX_TTS_RETRIES + 1):
-        word_events: list[dict[str, Any]] = []
-        audio_chunks: list[bytes] = []
-        try:
-            kwargs: dict[str, Any] = {"voice": voice, "rate": rate}
-            if pitch:
-                kwargs["pitch"] = pitch
-            if use_boundary:
-                kwargs["boundary"] = "WordBoundary"
-            communicate = edge_tts.Communicate(text, **kwargs)
-            async for chunk in communicate.stream():
-                ctype = chunk.get("type")
-                if ctype == "audio":
-                    audio_chunks.append(chunk["data"])
-                elif ctype == "WordBoundary":
-                    offset_s = float(chunk["offset"]) / 10_000_000.0
-                    dur_s = float(chunk["duration"]) / 10_000_000.0
-                    word_text = str(chunk.get("text", "")).strip()
-                    if word_text:
-                        word_events.extend(_split_boundary_event(word_text, offset_s, dur_s))
-            if not audio_chunks:
-                raise RuntimeError("edge-tts returned zero audio bytes")
-            mp3_path.write_bytes(b"".join(audio_chunks))
-            return word_events
-        except Exception as exc:  # noqa: BLE001
-            last_err = exc
-            if attempt < MAX_TTS_RETRIES:
-                backoff = 2 ** attempt
-                print(
-                    f"[voice] Attempt {attempt}/{MAX_TTS_RETRIES} failed ({exc}); retrying in {backoff}s...",
-                    file=sys.stderr,
-                )
-                await asyncio.sleep(backoff)
+    errors: list[str] = []
+    for active_voice in voice_chain:
+        for attempt in range(1, MAX_TTS_RETRIES + 1):
+            word_events: list[dict[str, Any]] = []
+            audio_chunks: list[bytes] = []
+            try:
+                kwargs: dict[str, Any] = {"voice": active_voice, "rate": rate}
+                if pitch:
+                    kwargs["pitch"] = pitch
+                if use_boundary:
+                    kwargs["boundary"] = "WordBoundary"
+                communicate = edge_tts.Communicate(text, **kwargs)
+                async for chunk in communicate.stream():
+                    ctype = chunk.get("type")
+                    if ctype == "audio":
+                        audio_chunks.append(chunk["data"])
+                    elif ctype == "WordBoundary":
+                        offset_s = float(chunk["offset"]) / 10_000_000.0
+                        dur_s = float(chunk["duration"]) / 10_000_000.0
+                        word_text = str(chunk.get("text", "")).strip()
+                        if word_text:
+                            word_events.extend(_split_boundary_event(word_text, offset_s, dur_s))
+                raw_bytes = b"".join(audio_chunks)
+                if len(raw_bytes) < 512:
+                    raise RuntimeError(f"edge-tts returned insufficient audio ({len(raw_bytes)} bytes)")
+                mp3_path.write_bytes(raw_bytes)
+                if active_voice != voice:
+                    print(f"[voice] Synthesized line using fallback Edge voice: {active_voice}")
+                return word_events
+            except Exception as exc:  # noqa: BLE001
+                err_msg = f"{active_voice} attempt {attempt}/{MAX_TTS_RETRIES}: {exc}"
+                errors.append(err_msg)
+                print(f"[voice] Warning: {err_msg}", file=sys.stderr)
+                if attempt < MAX_TTS_RETRIES:
+                    backoff = 1.5 * attempt
+                    await asyncio.sleep(backoff)
 
-    raise RuntimeError(f"edge-tts failed after {MAX_TTS_RETRIES} attempts: {last_err}")
+    raise RuntimeError("All edge-tts voices failed:\n" + "\n".join(errors))
 
 
 def synthesize_line_synthetic(text: str, wav_path: Path) -> list[dict[str, Any]]:
@@ -278,6 +343,8 @@ async def build_voice_and_timings(
 
         last_word_end = max((w["end"] for w in word_events), default=None)
         trimmed_pcm = trim_pcm_tail(raw_pcm, SAMPLE_RATE, last_word_end)
+        if not synthetic and _pcm_rms(trimmed_pcm) < 25.0:
+            raise RuntimeError(f"Synthesized line {idx} has near-zero RMS audio (silent TTS output).")
         line_samples = len(trimmed_pcm) // 2
         line_dur = line_samples / SAMPLE_RATE
         if not word_events:
@@ -366,6 +433,7 @@ async def build_voice_and_timings(
         wf.writeframes(b"".join(pcm_chunks))
 
     mix_audio_with_tension_bed(narration_wav, mix_out_path, total_duration)
+    validate_audio_audible(mix_out_path)
 
     payload = {
         "voice": voice,

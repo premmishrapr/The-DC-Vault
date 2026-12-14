@@ -93,11 +93,18 @@ class SceneGenerator:
             "--out-dir", str(out_dir),
             "--model", self.config.pollinations_image_model,
         ]
+        if not dry_run:
+            cmd.append("--strict")
 
-        # Set environment for dry-run
+        # Set environment for dry-run vs live Pollinations generation
         env = os.environ.copy()
         if dry_run:
             env["POLLINATIONS_API_KEY"] = ""  # Force fallback
+            env["DRY_RUN"] = "true"
+        else:
+            if self.config.pollinations_api_key:
+                env["POLLINATIONS_API_KEY"] = self.config.pollinations_api_key.strip()
+            env["DRY_RUN"] = "false"
 
         try:
             result = subprocess.run(
@@ -121,6 +128,13 @@ class SceneGenerator:
 
         import json
         manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        shots_list = manifest_data.get("shots", [])
+        if not dry_run:
+            fallback_shots = [s.get("index") for s in shots_list if s.get("source") != "pollinations"]
+            if fallback_shots:
+                raise SceneGeneratorError(
+                    f"Live mode forbids fallback scene images (shots {fallback_shots}); Pollinations must succeed."
+                )
 
         # Convert to SceneManifest model
         return SceneManifest(
@@ -129,7 +143,7 @@ class SceneGenerator:
             model=manifest_data.get("model", "flux"),
             shot_count=manifest_data.get("shot_count", 0),
             shots=[
-                SceneShotManifest(**shot) for shot in manifest_data.get("shots", [])
+                SceneShotManifest(**shot) for shot in shots_list
             ],
             out_dir=str(out_dir),
         )

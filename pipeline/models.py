@@ -33,8 +33,8 @@ class TopicRow(BaseModel):
     row_number: int
     sr_no: str
     topic: str
-    category: str = "Dark History & Geopolitics"
-    year: str = "Classified Archive"
+    category: str = "DC Comics Lore & Breakdowns"
+    year: str = "DC Continuity"
     status: str = "Pending"
     mystery: str = ""
     twist: str = ""

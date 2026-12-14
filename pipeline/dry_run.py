@@ -58,13 +58,13 @@ def run_dry_run(config: PipelineConfig, sr_no_override: str = "") -> PipelineCon
         tab_name="Shorts Topics",
         row_number=1,
         sr_no=sr_no,
-        topic=f"Test Topic {sr_no}",
-        category="Dark History & Geopolitics",
-        year="2020",
+        topic=f"Doomsday's True Origin ({sr_no})",
+        category="DC Comics Lore & Breakdowns",
+        year="1992 // Krypton",
         status="Pending",
-        mystery="Test mystery",
-        twist="Test twist",
-        hook="Test hook",
+        mystery="Before killing Superman, Doomsday died thousands of times in prehistoric Krypton's deadliest cloning pit.",
+        twist="Bertron spliced survival instincts into every rebirth until Doomsday became immune to every force that killed him.",
+        hook="Why Superman could never permanently put Doomsday down.",
     )
     print(f"[dry-run] Selected: {ctx.topic_row.topic} (SR#{ctx.topic_row.sr_no})")
 

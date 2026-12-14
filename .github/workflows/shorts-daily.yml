@@ -1,5 +1,5 @@
 # Path: .github/workflows/shorts-daily.yml
-name: The Redacted Files — Daily Shorts Cloud Automation
+name: The DC Vault — Daily Shorts Cloud Automation
 
 on:
   schedule:
@@ -36,7 +36,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: redacted-archives-shorts-pipeline
+  group: dc-vault-shorts-pipeline
   cancel-in-progress: false
 
 env:
@@ -138,6 +138,7 @@ jobs:
         env:
           DISPLAY: ':99'
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
           SHORTS_SHEET_ID: ${{ secrets.SHORTS_SHEET_ID }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
@@ -158,7 +159,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: redacted-files-short-${{ github.run_number }}
+          name: dc-vault-short-${{ github.run_number }}
           path: |
             output/short.mp4
             output/thumbnail.jpg

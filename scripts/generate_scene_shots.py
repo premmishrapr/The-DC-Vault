@@ -17,19 +17,20 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageStat
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 WIDTH = 1080
 HEIGHT = 1920
+FALLBACK_MODELS = ["flux", "turbo", "flux-realism"]
 
 
 def build_scene_prompt(script_data: dict[str, Any], shot: dict[str, Any], line_text: str) -> str:
     explicit = " ".join(str(shot.get("visual_prompt") or "").split())
     style_clause = (
         "dark DC graphic-novel comic-ink illustration, gritty hand-inked cross-hatching, "
-        "bold black ink outlines, dramatic chiaroscuro storm rain and crimson-gold lightning rim lighting, "
-        "rich dark slate and warm amber contrast, vertical 9:16 full-bleed composition"
+        "bold black ink linework, dramatic chiaroscuro storm lighting, rich comic coloring, "
+        "vertical 9:16 full-bleed composition"
     )
     required_bans = (
         "no text",
@@ -102,6 +103,8 @@ def fetch_pollinations_image(
             tmp_raw.write_bytes(data)
             with Image.open(tmp_raw) as im:
                 rgb = im.convert("RGB")
+                if max(ImageStat.Stat(rgb).stddev) < 8.0:
+                    raise RuntimeError("Generated image appears blank/uniform")
                 if rgb.size != (WIDTH, HEIGHT):
                     rgb = rgb.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
                 rgb.save(dest_jpg, format="JPEG", quality=90, optimize=True)
@@ -110,20 +113,50 @@ def fetch_pollinations_image(
                 return True
         except urllib.error.HTTPError as exc:
             tmp_raw.unlink(missing_ok=True)
-            print(f"[shots] HTTP {exc.code} for seed={seed} ({exc.reason})")
-            if exc.code in (401, 402, 403):
-                # Non-transient auth/payment error: fall back immediately without wasting retries
+            print(f"[shots] HTTP {exc.code} on model={model} seed={seed} ({exc.reason})")
+            if exc.code == 401:
+                return False
+            if exc.code == 402 and not api_key:
                 return False
             if attempt < retries:
                 time.sleep(cooldown_sec * attempt)
         except Exception as exc:  # noqa: BLE001
             tmp_raw.unlink(missing_ok=True)
             print(
-                f"[shots] Attempt {attempt}/{retries} failed for seed={seed} ({exc})",
+                f"[shots] Attempt {attempt}/{retries} failed on model={model} seed={seed} ({exc})",
             )
             if attempt < retries:
                 time.sleep(cooldown_sec * attempt)
     return False
+
+
+def fetch_pollinations_with_fallback(
+    prompt: str,
+    dest_jpg: Path,
+    seed: int,
+    primary_model: str = "flux",
+    api_key: str = "",
+    retries: int = 3,
+    cooldown_sec: float = 2.5,
+) -> tuple[bool, str]:
+    """Try primary Pollinations model then fallback models (flux -> turbo -> flux-realism)."""
+    model_chain = [primary_model] + [m for m in FALLBACK_MODELS if m != primary_model]
+    for idx, model_name in enumerate(model_chain):
+        if idx > 0:
+            print(f"[shots] Falling back to Pollinations model '{model_name}' for seed={seed}...")
+            time.sleep(cooldown_sec)
+        ok = fetch_pollinations_image(
+            prompt=prompt,
+            dest_jpg=dest_jpg,
+            seed=seed,
+            model=model_name,
+            api_key=api_key,
+            retries=retries,
+            cooldown_sec=cooldown_sec,
+        )
+        if ok:
+            return True, model_name
+    return False, primary_model
 
 
 def _draw_jagged_lightning(
@@ -254,6 +287,7 @@ def generate_shots_for_episode(
     lines_path: Path,
     out_dir: Path,
     model: str = "flux",
+    strict_live: bool = False,
 ) -> dict[str, Any]:
     if out_dir.exists():
         shutil.rmtree(out_dir, ignore_errors=True)
@@ -266,6 +300,10 @@ def generate_shots_for_episode(
 
     count = max(len(lines), len(shots), 1)
     api_key = (os.getenv("POLLINATIONS_API_KEY") or "").strip()
+    if strict_live and not api_key:
+        raise RuntimeError(
+            "POLLINATIONS_API_KEY is required in live mode (DRY_RUN=false); refusing to use fallback drawings."
+        )
     base_seed = abs(hash(f"{script_data.get('case_id', '')}:{script_data.get('topic', '')}")) % 900000
 
     manifest: list[dict[str, Any]] = []
@@ -283,15 +321,20 @@ def generate_shots_for_episode(
         seed = base_seed + idx * 97 + 13
 
         print(f"[shots] [{idx + 1}/{count}] Generating scene -> {dest_jpg.name}")
-        ok = fetch_pollinations_image(
+        ok, used_model = fetch_pollinations_with_fallback(
             prompt=prompt,
             dest_jpg=dest_jpg,
             seed=seed,
-            model=model,
+            primary_model=model,
             api_key=api_key,
         )
         source = "pollinations"
         if not ok:
+            if strict_live:
+                raise RuntimeError(
+                    f"Pollinations failed for shot {idx + 1}/{count} across models ({FALLBACK_MODELS}); "
+                    "failing fast instead of using fallback art in live mode."
+                )
             print(f"[shots] [{idx + 1}/{count}] Using visual fallback for {dest_jpg.name}")
             render_fallback_scene_jpg(dest_jpg, idx, str(script_data.get("topic") or ""), line_text)
             source = "fallback"
@@ -300,11 +343,12 @@ def generate_shots_for_episode(
             "index": idx,
             "file": str(dest_jpg),
             "source": source,
+            "model": used_model,
             "seed": seed,
             "prompt": prompt,
         })
         if idx < count - 1:
-            time.sleep(1.0)
+            time.sleep(1.5)
 
     manifest_path = out_dir / "manifest.json"
     payload = {
@@ -325,6 +369,12 @@ def main() -> int:
     parser.add_argument("--lines", type=Path, default=Path("data/lines.json"))
     parser.add_argument("--out-dir", type=Path, default=Path("cache/episode_shots"))
     parser.add_argument("--model", default=os.getenv("POLLINATIONS_IMAGE_MODEL", "flux"))
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        default=os.getenv("DRY_RUN", "true").strip().lower() == "false",
+        help="Fail fast if Pollinations fails instead of using fallback images",
+    )
     args = parser.parse_args()
 
     generate_shots_for_episode(
@@ -332,6 +382,7 @@ def main() -> int:
         lines_path=args.lines,
         out_dir=args.out_dir,
         model=args.model,
+        strict_live=bool(args.strict),
     )
     return 0
 

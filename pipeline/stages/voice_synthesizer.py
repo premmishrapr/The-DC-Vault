@@ -84,7 +84,7 @@ class VoiceSynthesizer:
 
         # Import voice.py dynamically to avoid circular imports
         sys.path.insert(0, str(self.config.root_dir))
-        from voice import build_voice_and_timings
+        from voice import build_voice_and_timings, validate_audio_audible
 
         # Run synthesis
         try:
@@ -99,6 +99,8 @@ class VoiceSynthesizer:
                     synthetic=dry_run,
                 )
             )
+            if not dry_run:
+                validate_audio_audible(mix_out_path)
         except Exception as e:
             raise VoiceSynthesizerError(f"Voice synthesis failed: {e}") from e
 

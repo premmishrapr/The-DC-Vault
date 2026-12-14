@@ -76,7 +76,7 @@ def upload_short_to_youtube(
         "snippet": {
             "title": script_data.youtube_title,
             "description": script_data.youtube_description,
-            "tags": script_data.tags or ["shorts", "dark history", "mystery"],
+            "tags": script_data.tags or ["shorts", "dc comics", "dc lore", "comic breakdown", "the dc vault"],
             "categoryId": "27",
         },
         "status": {
