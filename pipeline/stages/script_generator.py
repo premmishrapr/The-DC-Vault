@@ -88,13 +88,13 @@ Hook / Breakdown Angle: {row_info.hook or "Lead with the sharpest origin twist, 
 Core Comic Lore / Arc Facts: {row_info.mystery or "Key DC comic issues, origin events, artifacts, and power-scaling context."}
 Verified Canon Twist / Outcome: {row_info.twist or row_info.notes or "What DC canon, key feats, or continuity updates revealed."}
 
-STORYBOARD & PACING RULES (CRITICAL FOR DIRECTION):
-- Write 10 to 12 ultra-crisp, short spoken lines targeting ~28 to 34 seconds total (~82 to 105 words overall).
-- Keep EVERY line to ONE single visual action (7 to 11 words max per line, ~2.3 to 3.1s per shot) so the viewer sees an immediate picture cut for every single story beat — NEVER pack two different scenes into one line!
+STORYBOARD & RETENTION RULES (CRITICAL FOR 75%+ STAYED-TO-WATCH & 95%+ RETENTION):
+- Write 7 to 9 ultra-crisp, high-impact spoken lines totaling STRICTLY 55 to 70 words (~22 to 28 seconds total runtime — NEVER stretch to 34 seconds).
+- BRUTAL 0-2 SECOND HOOK (Line 0): Line 0 MUST be a 10 to 12 word shock statement or curiosity gap that drops the viewer straight into the extreme conflict. Zero slow intros, zero "In this video", zero "Once upon a time", zero background setup!
+- Keep EVERY line to ONE single visual action (6 to 10 words per line, ~2.5 to 3.4s per shot) so the viewer gets an immediate picture cut on every beat.
 - Strictly ban vague filler lines ("nobody expected what happened next", etc.).
-- Line 0: Sharp, specific hook anchored in the iconic DC character/conflict (show the clash or mystery clearly).
-- Lines 1–9: Step-by-step chronological visual storytelling (origin -> trigger/experiment -> escalation -> turning point -> consequence). Every noun/verb spoken in line `i` MUST be visibly depicted in `shots[i].visual_prompt`!
-- Final line: Payoff verdict / continuity impact that loops smoothly back to Line 0.
+- STRICTLY FORBID any outro, wrap-up, summary, or "subscribe/follow for more" CTA. End abruptly on the final twist/climax OR write the final line so it loops seamlessly back into Line 0.
+- LOCK `youtube_title` to proven high-CTR curiosity formats ONLY: `"How [Iconic Character] [Extreme Action]... #shorts"` or `"Why [Iconic Character] [Shocking Fact]... #shorts"` (under 85 chars).
 
 VISUAL CONTINUITY & CAMERA DIRECTION RULES:
 1. First define `episode_style_guide`: a concise 1-sentence art & character bible locking consistent character designs (e.g. exact costume/silhouette/features across shots) and a unified desaturated dark DC comic palette (deep obsidian/slate shadows, atmospheric rain/ash, fiery amber & crimson rim lighting — NO neon magenta skies or random color shifts between shots).
@@ -114,7 +114,7 @@ Return ONLY valid JSON matching this schema:
   "year": "{row_info.year}",
   "coverLineIndex": 0,
   "episode_style_guide": "Unified dark DC graphic-novel palette and fixed character designs across all panels...",
-  "youtube_title": "Specific high-retention DC lore title under 85 chars with #shorts",
+  "youtube_title": "How [Iconic Character] [Extreme Action]... #shorts OR Why [Iconic Character] [Shocking Fact]... #shorts",
   "youtube_description": "Fact-rich 2-sentence DC breakdown of {row_info.topic} ({row_info.year}) + #shorts #dccomics #dclore #comicbreakdown",
   "tags": ["the dc vault", "dc comics", "dc lore", "comic breakdown", "power scaling", "shorts"],
   "lines": [
@@ -148,61 +148,56 @@ def _trim_words(text: str, max_chars: int, max_words: int = 16) -> str:
 
 
 def build_fallback_script(row_info: TopicRow) -> ScriptData:
-    """Deterministic ~27s DC Comics lore & power-scaling script with comic-ink visual prompts."""
+    """Deterministic ~24s high-retention DC Comics lore script (55-70 words) with comic-ink visual prompts."""
     topic = row_info.topic
     category = row_info.category or "DC Comics Lore & Breakdowns"
     year = row_info.year or "DC Continuity"
     mystery = _trim_words(
         row_info.mystery
-        or f"Hidden pages from {topic} around {year} revealed a dark escalation nobody saw coming.",
-        130,
-        max_words=16,
+        or f"Hidden pages from {topic} revealed a lethal escalation nobody survived.",
+        95,
+        max_words=10,
     ).rstrip(".")
     twist = _trim_words(
         row_info.twist
-        or f"Every battle made {topic} reshape the highest tier of DC power scaling.",
-        130,
-        max_words=15,
+        or f"Every battle forced {topic} past the highest tier of DC power",
+        95,
+        max_words=10,
     ).rstrip(".")
     hook = _trim_words(
         row_info.hook
-        or f"The terrifying secret behind {topic} changed DC Comics lore forever.",
-        130,
-        max_words=15,
+        or f"Why {topic} broke the darkest rule in DC Comics history",
+        85,
+        max_words=11,
     ).rstrip(".")
 
     raw_lines = [
-        f"{hook}, uncovering a threat buried in DC Comics lore.",
-        f"Inside {category} around {year}, {topic} pushed Earth's champions to the edge.",
+        f"{hook}—and erased every hero in seconds.",
+        f"Inside {category} around {year}, {topic} crossed the point of no return.",
         f"{mystery}, leaving zero margin for survival.",
-        f"Everything shifted forever: {twist}.",
-        f"That is why {topic} still defines DC continuity and upper-tier power scaling today.",
+        f"Then came the lethal twist: {twist}.",
+        f"One fatal choice shattered reality—and triggered everything you just saw.",
     ]
-    min_words_per_line = 13
-    pad_tokens = ["across", "modern", "dc", "comics", "continuity"]
-    padded_lines = []
-    for ln in raw_lines:
-        words = ln.split()
-        if len(words) < min_words_per_line:
-            extra = min_words_per_line - len(words)
-            ln = f"{ln.rstrip('.')} {' '.join(pad_tokens[:extra])}."
-        padded_lines.append(ln)
-    raw_lines = padded_lines
+    # Keep total script tightly within 55-70 words (~22-28s)
+    total_w = sum(len(ln.split()) for ln in raw_lines)
+    if total_w < 55:
+        raw_lines.insert(3, f"Even Earth's strongest champions couldn't stop what {topic} unleashed next.")
 
-    presets = ["mapStrike", "dossierOpen", "evidenceSplit", "timelineShift", "verdictStamp"]
+    presets = ["mapStrike", "dossierOpen", "evidenceSplit", "timelineShift", "warRoomBrief", "verdictStamp"]
     scene_angles = [
         f"Dramatic wide graphic-novel comic-ink establishing shot of a dark shadowed gothic skyline under crimson storm lightning evoking {topic}, generous headroom",
         f"Medium two-shot in a moody comic-ink subterranean Kryptonian bunker lab with glowing bio-cylinders and shadowy figure linked to {topic} ({year}), headroom safe",
-        f"Dynamic medium-wide low-angle graphic-novel comic-ink action scene directly showing {_trim_words(mystery, 60, 11)}, coherent anatomy, no dinosaurs",
-        f"Dramatic medium shot with split chiaroscuro lighting showing armored warrior transformation tied to {_trim_words(twist, 60, 11)}, full head centered in frame",
+        f"Dynamic medium-wide low-angle graphic-novel comic-ink action scene directly showing {_trim_words(mystery, 60, 10)}, coherent anatomy, no dinosaurs",
+        f"Tight high-stakes graphic-novel comic-ink confrontation under amber alarm strobes showing {topic} unleashing overwhelming force, headroom safe",
+        f"Dramatic medium shot with split chiaroscuro lighting showing armored warrior transformation tied to {_trim_words(twist, 60, 10)}, full head centered in frame",
         f"Epic wide graphic-novel comic-ink showdown silhouette beneath burning storm clouds over ruined towers honoring {topic} ({year}), clean vertical framing",
     ]
-    lines_out = [{"text": ln, "display": ln, "pause_after": 0.04} for ln in raw_lines]
+    lines_out = [{"text": ln, "display": ln, "pause_after": 0.03} for ln in raw_lines]
     shots_out = [
         {
             "lineIndex": i,
             "preset": presets[i % len(presets)],
-            "headline": _trim_words(raw_lines[i], 32, 4).upper(),
+            "headline": _trim_words(raw_lines[i], 26, 3).upper(),
             "visual_prompt": _ensure_safe_comic_prompt(scene_angles[i % len(scene_angles)], scene_angles[0]),
         }
         for i in range(len(raw_lines))
@@ -217,7 +212,7 @@ def build_fallback_script(row_info: TopicRow) -> ScriptData:
             f"Cohesive dark DC graphic-novel palette for {topic}: desaturated charcoal-slate shadows, "
             "cold steel lab tones contrasted with amber-crimson rim lighting, consistent character design."
         ),
-        "youtube_title": f"{topic[:68]} ({year}) #shorts",
+        "youtube_title": f"Why {topic[:64]} Changed DC Forever #shorts",
         "youtube_description": f"{topic} ({year}) in {category}. {twist} #shorts #dccomics #dclore #comicbreakdown",
         "tags": list(DEFAULT_DC_TAGS),
         "lines": lines_out,
@@ -261,8 +256,8 @@ def validate_and_normalize_script(parsed: dict[str, Any], row_info: TopicRow) ->
         total_words += len(txt.split())
         norm_lines.append(ScriptLine(text=txt, display=disp or txt, pause_after=pause))
 
-    if len(norm_lines) < 5 or total_words < 65:
-        raise ValueError(f"Script too short for 25-30s arc ({len(norm_lines)} lines, {total_words} words).")
+    if len(norm_lines) < 5 or total_words < 45:
+        raise ValueError(f"Script too short for 22-28s arc ({len(norm_lines)} lines, {total_words} words).")
 
     raw_shots = parsed.get("shots")
     shots_by_idx: dict[int, dict[str, Any]] = {}

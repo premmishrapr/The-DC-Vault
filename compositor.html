@@ -206,13 +206,13 @@
       const preset = VALID_PRESETS.has(s.preset) ? s.preset : 'mapStrike';
       const headline = String(s.headline || line.text).slice(0, 44).toUpperCase();
 
-      // Split only unusually long lines (> 3.9s) so normal 2-3.5s beats map 1:1 to their shot
-      const splitCount = lineDur > 3.9 ? 2 : 1;
+      // Cut every ~2.5 to 3.2s with punchy Ken Burns zoom/pan to prevent 0:03-0:08 drop-off
+      const splitCount = lineDur > 3.2 ? Math.min(3, Math.ceil(lineDur / 2.6)) : 1;
       for (let sb = 0; sb < splitCount; sb += 1) {
         const bStart = lineStart + (lineDur * sb) / splitCount;
         const bEnd = lineStart + (lineDur * (sb + 1)) / splitCount;
         const idx = beatCounter++;
-        const isTightCut = sb === 1;
+        const isTightCut = sb > 0;
         beats.push({
           beatIndex: idx,
           shotIndex: i,
@@ -221,10 +221,10 @@
           end: bEnd,
           preset,
           headline,
-          zoomStart: isTightCut ? 1.07 : 1.02,
-          zoomEnd: isTightCut ? 1.13 : 1.08,
+          zoomStart: isTightCut ? 1.08 : 1.03,
+          zoomEnd: isTightCut ? 1.16 : 1.11,
           panDir: idx % 2 === 0 ? 1 : -1,
-          focusX: sb === 1 ? (i % 2 === 0 ? -24 : 24) : 0,
+          focusX: sb > 0 ? (idx % 2 === 0 ? -34 : 34) : 0,
           focusY: 0,
           line,
         });
@@ -389,7 +389,8 @@
         : String(beat.headline || '').replace(/[^A-Z0-9 '\-/:]/g, '').slice(0, 26);
 
     if (beatTagText) {
-      ctx.globalAlpha = slide * 0.92;
+      // Instant visibility at frame 1 (t=0.0s) — zero fade-in delay
+      ctx.globalAlpha = beat.beatIndex === 0 ? 0.96 : slide * 0.92;
       const tagW = Math.min(460, Math.max(250, beatTagText.length * 14 + 54));
       drawBeveledGoldPlate(
         W / 2,
@@ -402,6 +403,31 @@
         beat.preset === 'timelineShift' ? '#38bdf8' : '#fde68a'
       );
       ctx.globalAlpha = 1;
+    }
+
+    // Frame-1 bold 2-3 word hook headline flash (0.0s to 1.6s, zero black screen / zero fade-in)
+    if (beat.beatIndex === 0 && t < 1.6) {
+      const hookWords = String(beat.headline || STATE.script.topic || 'CLASSIFIED FILE')
+        .replace(/[^A-Z0-9 '\-]/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .slice(0, 3)
+        .join(' ');
+      if (hookWords) {
+        const flashAlpha = t < 1.25 ? 1 : clamp01((1.6 - t) / 0.35);
+        ctx.save();
+        ctx.globalAlpha = flashAlpha;
+        ctx.font = `900 84px ${FONT_IMPACT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 14;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.96)';
+        ctx.strokeText(hookWords, 495, 290);
+        ctx.fillStyle = '#facc15';
+        ctx.fillText(hookWords, 495, 290);
+        ctx.restore();
+      }
     }
 
     if (beat.preset === 'mapStrike' || beat.preset === 'warRoomBrief') {
@@ -500,11 +526,13 @@
     const chunk = activeBurst.items;
 
     ctx.save();
-    let capFontSize = 78;
+    let capFontSize = 80;
     ctx.font = `700 ${capFontSize}px ${FONT_IMPACT}`;
-    const maxSingleWidth = 940;
+    // Mobile-first safe zone: keep width <= 810 and shifted slightly left (centerX = 490)
+    // so captions never touch right-side Like/Comment icons (x > 900) or bottom 25% UI (y > 1440)
+    const maxSingleWidth = 810;
     const fullLineText = chunk.map((w) => String(w.word || '').toUpperCase()).join('  ');
-    while (ctx.measureText(fullLineText).width > maxSingleWidth && capFontSize > 62) {
+    while (ctx.measureText(fullLineText).width > maxSingleWidth && capFontSize > 60) {
       capFontSize -= 2;
       ctx.font = `700 ${capFontSize}px ${FONT_IMPACT}`;
     }
@@ -516,7 +544,7 @@
     chunk.forEach((w, idx) => {
       const label = String(w.word || '').toUpperCase();
       const tw = ctx.measureText(label).width + 10;
-      if (curRow.length && curWidth + spaceW + tw > 950) {
+      if (curRow.length && curWidth + spaceW + tw > 810) {
         rows.push({ items: curRow, width: curWidth });
         curRow = [{ label, tw, globalIdx: chunkStart + idx, w }];
         curWidth = tw;
@@ -527,9 +555,10 @@
     });
     if (curRow.length) rows.push({ items: curRow, width: curWidth });
 
-    const baseY = rows.length > 1 ? 1360 : 1410;
+    const safeCenterX = 490;
+    const baseY = rows.length > 1 ? 1230 : 1290;
     rows.forEach((row, rIdx) => {
-      let rx = (W - row.width) / 2;
+      let rx = Math.max(55, safeCenterX - row.width / 2);
       const ry = baseY + rIdx * 96;
       row.items.forEach((item) => {
         const isAct = item.globalIdx === activeIdx && t >= item.w.start - 0.04;
