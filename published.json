@@ -141,5 +141,16 @@
     "published_at_ist": "2026-12-23 01:24:29 IST",
     "published_at_utc": "2026-12-22T19:54:29Z",
     "dry_run": false
+  },
+  {
+    "sr_no": "6",
+    "row_number": 7,
+    "topic": "Batman: Bad Seeds (Poison Ivy Destroys Gotham)",
+    "video_id": "4F3CM7m13Gw",
+    "url": "https://www.youtube.com/shorts/4F3CM7m13Gw",
+    "privacy_status": "public",
+    "published_at_ist": "2026-12-23 04:15:54 IST",
+    "published_at_utc": "2026-12-22T22:45:54Z",
+    "dry_run": false
   }
 ]
