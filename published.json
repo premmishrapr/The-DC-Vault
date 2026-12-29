@@ -262,5 +262,16 @@
     "published_at_ist": "2026-12-29 01:12:12 IST",
     "published_at_utc": "2026-12-28T19:42:12Z",
     "dry_run": false
+  },
+  {
+    "sr_no": "17",
+    "row_number": 18,
+    "topic": "Lucifer Morningstar",
+    "video_id": "C7OxZiuPRjI",
+    "url": "https://www.youtube.com/shorts/C7OxZiuPRjI",
+    "privacy_status": "public",
+    "published_at_ist": "2026-12-30 01:14:37 IST",
+    "published_at_utc": "2026-12-29T19:44:37Z",
+    "dry_run": false
   }
 ]
